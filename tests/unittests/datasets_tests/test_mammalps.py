@@ -1,6 +1,7 @@
 """Test suite for the MammAlps camera-trap video dataset."""
 
 import hashlib
+import json
 import logging
 import random
 import shutil
@@ -54,6 +55,18 @@ EXPECTED_LEN = {
 #   print(hashlib.sha256(np.ascontiguousarray(video).tobytes()).hexdigest())
 EXPECTED_FIRST_ITEM_VIDEO_SHA256 = (
     "5807ef673d8d62165c7be4635811bd949c198fbc3548c11a30ba6e49e5204e4f"
+)
+
+# Computed from the table at `gs://esp-data-ingestion/mammalps/v0.1.0/benchmark_1/metadata/train.csv`,
+# which has the full set of columns and hasn't been copied to `DATA_HOME` yet. Until it
+# is, `test_reference_item_metadata_stability` fails against `DATA_HOME`.
+# To regenerate:
+#   import hashlib, json
+#   from alp_data.datasets import MammAlps
+#   row = MammAlps(split="benchmark-1-train", backend="pandas")._data[0]
+#   print(hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest())
+EXPECTED_FIRST_ITEM_METADATA_SHA256 = (
+    "0e178f7c734b3c6660a54430e40c84229c98b994794de55e371bc0d5451eb217"
 )
 
 
@@ -374,3 +387,18 @@ def test_reference_item_stability() -> None:
 
     h = hashlib.sha256(np.ascontiguousarray(video).tobytes()).hexdigest()
     assert h == EXPECTED_FIRST_ITEM_VIDEO_SHA256, f"[0] video sha256 mismatch: {h}"
+
+
+def test_reference_item_metadata_stability() -> None:
+    """Check that the metadata of a canonical item (index 0 of the train split) is stable.
+
+    We hash the row of the split table as sorted-key JSON. Unlike the video hash, this
+    doesn't depend on the FFmpeg build, so it catches changes to the split's order, its
+    columns or their values, and the clip columns' defaults. If this fails for a
+    legitimate reason, regenerate `EXPECTED_FIRST_ITEM_METADATA_SHA256` (see top of file).
+    """
+    ds = MammAlps(split="benchmark-1-train", backend="pandas")
+    row = ds._data[0]
+
+    h = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+    assert h == EXPECTED_FIRST_ITEM_METADATA_SHA256, f"[0] metadata sha256 mismatch: {h}\n{row}"
