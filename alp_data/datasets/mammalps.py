@@ -1,15 +1,12 @@
-import logging
-from typing import Any, Iterator
+from typing import Any
 
 from pydantic import Field
 
-from alp_data import Dataset, DatasetConfig, DatasetInfo, register_dataset
+from alp_data import Dataset, DatasetConfig, DatasetInfo, VideoDatasetMixin, register_dataset
 from alp_data.backends import BackendType
 from alp_data.dataset import register_config
 from alp_data.io import DATA_HOME, AnyPathT, anypath, read_video_at_frames
 from alp_data.transforms import validate_video_table
-
-logger = logging.getLogger("alp_data")
 
 # Paths in the split tables are relative to the bucket root
 _ROOT = DATA_HOME
@@ -52,7 +49,7 @@ class MammAlpsConfig(DatasetConfig):
 
 
 @register_dataset
-class MammAlps(Dataset):
+class MammAlps(VideoDatasetMixin, Dataset):
     """MammAlps: multi-view camera-trap videos of wild mammals in the Swiss Alps.
 
     Description
@@ -159,13 +156,8 @@ class MammAlps(Dataset):
             fails `validate_video_table`.
         LookupError
             If `split` is not a key of `info.split_paths`.
-        """
-        if frames_per_second is not None and (
-            isinstance(frames_per_second, bool)
-            or not isinstance(frames_per_second, (int, float))
-            or frames_per_second <= 0
-        ):
-            raise ValueError(f"frames_per_second must be a number > 0, got {frames_per_second!r}")
+        """  # noqa: DOC502 - `ValueError` is raised by `_validate_frames_per_second` and `_load`
+        self._validate_frames_per_second(frames_per_second)
         if split not in self.info.split_paths:
             raise LookupError(f"Invalid split: {split}. Expected one of {self.available_splits}")
         super().__init__(output_take_and_give, backend=backend)
@@ -174,28 +166,6 @@ class MammAlps(Dataset):
         self.fps = frames_per_second
         self._data = None
         self._load()
-
-    @property
-    def columns(self) -> list[str]:
-        """Return the columns of the dataset.
-
-        Returns
-        -------
-        list[str]
-            The split table's columns, including the clip columns.
-        """
-        return list(self._data.columns)
-
-    @property
-    def available_splits(self) -> list[str]:
-        """Return the available splits of the dataset.
-
-        Returns
-        -------
-        list[str]
-            The keys of `info.split_paths`.
-        """
-        return list(self.info.split_paths.keys())
 
     def _load(self) -> None:
         """Read the split's table into the backend.
@@ -216,30 +186,7 @@ class MammAlps(Dataset):
             location, keep_default_na=False, na_values=[""], null_values=[]
         )
         validate_video_table(data)
-        # The tables default to native frame rate (`frame_stride` 1, `sampled_fps` = `native_fps`)
-        if self.fps is not None:
-            native_fps = [float(f) for f in data.unwrap["native_fps"]]
-            strides = [max(1, round(f / self.fps)) for f in native_fps]
-            effective = [f / s for f, s in zip(native_fps, strides, strict=True)]
-            # One warning per native rate; rounding merges rates that differ only by
-            # float noise in the table (e.g. 29.999999999999996 and 30.0)
-            rounded = {
-                (round(f, 6), s, round(e, 6))
-                for f, s, e in zip(native_fps, strides, effective, strict=True)
-                if abs(e - self.fps) > 1e-2 * self.fps
-            }
-            for f, s, e in sorted(rounded):
-                logger.warning(
-                    "frames_per_second=%s does not divide native_fps=%.6g; sampling at %.4g fps "
-                    "(stride %d)",
-                    self.fps,
-                    f,
-                    e,
-                    s,
-                )
-            data = data.add_column("frame_stride", strides)
-            data = data.add_column("sampled_fps", effective)
-        self._data = data
+        self._data = self._apply_frame_rate(data)
 
     @classmethod
     def from_config(cls, dataset_config: MammAlpsConfig) -> tuple["MammAlps", dict[str, Any]]:
@@ -305,65 +252,3 @@ class MammAlps(Dataset):
         if self.output_take_and_give:
             return {new: row[old] for old, new in self.output_take_and_give.items()}
         return row
-
-    def __len__(self) -> int:
-        """Return the number of samples in the dataset.
-
-        Returns
-        -------
-        int
-            Number of samples in the current split.
-        """
-        return len(self._data)
-
-    def __getitem__(self, idx: int) -> dict[str, Any]:
-        """Get a specific sample from the dataset.
-
-        Parameters
-        ----------
-        idx : int
-            Index of the sample to get.
-
-        Returns
-        -------
-        dict[str, Any]
-            A dictionary containing the sample, with the decoded clip under `video`,
-            a `uint8` `np.ndarray` of shape `(num_frames, 3, height, width)`.
-
-        Raises
-        ------
-        IndexError
-            If `idx` is out of range.
-        """
-        if not -len(self) <= idx < len(self):
-            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
-        return self._process(self._data[idx])
-
-    def __iter__(self) -> Iterator[dict[str, Any]]:
-        """Iterate over samples in the dataset.
-
-        Yields
-        ------
-        dict[str, Any]
-            Each sample in the dataset.
-        """
-        for row in self._data:
-            yield self._process(row)
-
-    def __str__(self) -> str:
-        """Return a string representation of the dataset.
-
-        Returns
-        -------
-        str
-            A string representation of the dataset including its name, version,
-            split, size and sources.
-        """
-        return (
-            f"{self.info.name} (v{self.info.version}), split='{self.split}'\n"
-            f"  Rows: {len(self)}\n"
-            f"  Description: {self.info.description}\n"
-            f"  Sources: {', '.join(self.info.sources)}\n"
-            f"  License: {self.info.license}\n"
-            f"  Available splits: {', '.join(self.available_splits)}"
-        )
