@@ -112,6 +112,22 @@ def test_expand_override_existing_column(backend_type: str) -> None:
 
 
 @pytest.mark.parametrize("backend_type", ["pandas", "polars"])
+def test_expand_row_method_gets_column_types(backend_type: str) -> None:
+    """Test if the row method sees integers as integers in an all-numeric table.
+
+    Regression test: iterating a pandas backend row by row upcast them to floats.
+    """
+    backend = _make_backend(backend_type, {"start_frame": [0, 10], "native_fps": [30.0, 25.0]})
+    seen: list[dict[str, Any]] = []
+    ExpandByFunction(method=lambda row: seen.append(row) or [{}])(backend)
+    assert seen == [
+        {"start_frame": 0, "native_fps": 30.0},
+        {"start_frame": 10, "native_fps": 25.0},
+    ]
+    assert all(type(r["start_frame"]) is int for r in seen)
+
+
+@pytest.mark.parametrize("backend_type", ["pandas", "polars"])
 def test_expand_drop_all(backend_type: str) -> None:
     """Test if dropping every row gives an empty table with the original columns."""
     backend = _make_backend(backend_type, DATA)

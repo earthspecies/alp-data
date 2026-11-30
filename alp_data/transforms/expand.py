@@ -314,7 +314,9 @@ class ExpandByFunction:
         child_values: dict[str, list[Any]] | None = None
         n_in = 0
         n_dropped = 0
-        for i, row in enumerate(backend):
+        # Convert backend to a list of one dictionary per row first
+        # (faster than iteration over DataFrame, and type-preserving)
+        for i, row in enumerate(backend.to_records()):
             n_in += 1
             children = self.method(row, **self.kwargs)
             if not isinstance(children, list):
