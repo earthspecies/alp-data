@@ -372,7 +372,7 @@ def test_reference_item_stability() -> None:
 
     We hash the raw uint8 frame buffer. This catches changes to the split's order,
     the clip columns' defaults, the decoder's frame selection, or the files on GCS.
-    Decoded bytes can depend on the FFmpeg build; if this fails for a legitimate
+    Decoded bytes can depend on the FFmpeg build. If this fails for a legitimate
     reason, regenerate `EXPECTED_FIRST_ITEM_VIDEO_SHA256` (see top of file).
     """
     ds = MammAlps(split="benchmark-1-train", backend="pandas")
@@ -392,9 +392,8 @@ def test_reference_item_stability() -> None:
 def test_reference_item_metadata_stability() -> None:
     """Check that the metadata of a canonical item (index 0 of the train split) is stable.
 
-    We hash the row of the split table as sorted-key JSON. Unlike the video hash, this
-    doesn't depend on the FFmpeg build, so it catches changes to the split's order, its
-    columns or their values, and the clip columns' defaults. If this fails for a
+    We hash the row of the split table as sorted-key JSON. It catches changes to the split's
+    order, its columns or their values, and the clip columns' defaults. If this fails for a
     legitimate reason, regenerate `EXPECTED_FIRST_ITEM_METADATA_SHA256` (see top of file).
     """
     ds = MammAlps(split="benchmark-1-train", backend="pandas")
