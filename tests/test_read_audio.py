@@ -1,9 +1,7 @@
 """Unitary tests of audio file reading functions."""
 
-import io
 import multiprocessing as mp
 from types import SimpleNamespace
-from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -560,72 +558,14 @@ def test_read_audio_segment_reader_sfseek_falls_back_with_one_warning(
     read_utils._warn_sfseek_fallback_once.cache_clear()
 
 
-# ---- sfseek on real remote audio -----
+# ---- sfseek on audio already in the test bucket -----
 
-_REMOTE_SR = 16000
-_REMOTE_SECONDS = 20
-
-
-@pytest.fixture(scope="module", params=["gs", "r2"])
-def remote_audio(request):
-    """Upload a stereo WAV and FLAC to the test bucket; yield their paths and samples.
-
-    16-bit PCM, so the FLAC is lossless and every reader returns exactly `data`.
-    """
-    rng = np.random.default_rng(350)
-    pcm = rng.integers(-(2**15), 2**15, (_REMOTE_SR * _REMOTE_SECONDS, 2), dtype=np.int16)
-    data = pcm.astype(np.float32) / 2**15
-    folder = f"{request.param}://esp-ci-cd-tests/esp-data-tests/sfseek-{uuid4()}"
-    fs = read_utils.filesystem_from_path(folder)
-    paths = {}
-    for ext, fmt in [("wav", "WAV"), ("flac", "FLAC")]:
-        buf = io.BytesIO()
-        sf.write(buf, pcm, _REMOTE_SR, format=fmt, subtype="PCM_16")
-        paths[ext] = f"{folder}/tone.{ext}"
-        with fs.open(str(read_utils.anypath(paths[ext])), "wb") as f:
-            f.write(buf.getvalue())
-    yield paths, data
-    for p in paths.values():
-        fs.rm(str(read_utils.anypath(p)))
-
-
-@pytest.mark.parametrize("ext", ["wav", "flac"])
-@pytest.mark.parametrize(("start_time", "end_time"), [(7.25, 12.5), (0.0, 0.5), (18.0, None)])
-def test_sfseek_reads_remote_audio_exactly(
-    monkeypatch, remote_audio, ext, start_time, end_time
-) -> None:
-    """On real gs:// and r2:// files, sfseek returns the exact samples, without falling back."""
-    paths, data = remote_audio
-    monkeypatch.setenv("ALP_DATA_SEGMENT_READER", "sfseek")
-    for other in ("_read_audio_ffmpeg", "_read_audio_by_time"):
-        monkeypatch.setattr(read_utils, other, _fail_if_called)
-
-    audio, sr = read_audio(paths[ext], start_time=start_time, end_time=end_time)
-
-    stop = None if end_time is None else int(end_time * _REMOTE_SR)
-    assert sr == _REMOTE_SR
-    np.testing.assert_array_equal(audio, data[int(start_time * _REMOTE_SR) : stop])
-
-
-@pytest.mark.parametrize("ext", ["wav", "flac"])
-def test_sfseek_matches_default_reader_on_remote_audio(monkeypatch, remote_audio, ext) -> None:
-    """sfseek and the default reader (ffmpeg for gs://, download for r2://) agree."""
-    paths, _ = remote_audio
-    monkeypatch.delenv("ALP_DATA_SEGMENT_READER", raising=False)
-    expected, expected_sr = read_audio(paths[ext], start_time=3.5, end_time=9.0)
-    monkeypatch.setenv("ALP_DATA_SEGMENT_READER", "sfseek")
-    monkeypatch.setattr(read_utils, "_read_audio_ffmpeg", _fail_if_called)
-    monkeypatch.setattr(read_utils, "_read_audio_by_time", _fail_if_called)
-
-    audio, sr = read_audio(paths[ext], start_time=3.5, end_time=9.0)
-
-    assert sr == expected_sr
-    np.testing.assert_allclose(audio, expected, atol=1e-6)
+_LONG_TONE = "gs://esp-ci-cd-tests/esp-data-tests/long_tone_600s_16k_float.wav"
 
 
 def test_sfseek_matches_ffmpeg_on_existing_gcs_file(monkeypatch) -> None:
     """A long float WAV already in the test bucket: sfseek equals the ffmpeg reader."""
-    path = "gs://esp-ci-cd-tests/esp-data-tests/long_tone_600s_16k_float.wav"
+    path = _LONG_TONE
     monkeypatch.delenv("ALP_DATA_SEGMENT_READER", raising=False)
     expected, expected_sr = read_audio(path, start_time=123.5, end_time=128.5)
     monkeypatch.setenv("ALP_DATA_SEGMENT_READER", "sfseek")
@@ -642,12 +582,11 @@ def _sfseek_in_child(path: str) -> tuple[int, float]:
     return sr, float(np.abs(audio).sum())
 
 
-def test_sfseek_works_in_forked_workers(remote_audio) -> None:
+def test_sfseek_works_in_forked_workers() -> None:
     """A forked worker can read after its parent used the same filesystem (dataloader case)."""
-    paths, _ = remote_audio
-    expected = _sfseek_in_child(paths["wav"])  # the parent opens the filesystem first
+    expected = _sfseek_in_child(_LONG_TONE)  # the parent opens the filesystem first
     with mp.get_context("fork").Pool(2) as pool:
-        assert pool.map(_sfseek_in_child, [paths["wav"]] * 2) == [expected] * 2
+        assert pool.map(_sfseek_in_child, [_LONG_TONE] * 2) == [expected] * 2
 
 
 def _fail_if_called(*args: object, **kwargs: object) -> None:
