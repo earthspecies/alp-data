@@ -730,11 +730,12 @@ def dataset_from_config(
 
 
 class VideoDatasetMixin:
-    """Shared behaviour for video datasets that subclass from `Dataset`.
+    """Shared behavior for video datasets that subclass from `Dataset`.
 
     Implements `columns`, `available_splits`, `__len__`, `__getitem__`, `__iter__`
     and `__str__`, and provides helpers for frame-rate handling. Loading the
-    table (`_load`) and decoding a row (`_process`) stay with the host class.
+    table (`_load`) and decoding a row (`_process`) must be defined in the video
+    dataset class itself.
 
     The host class must:
 
@@ -779,7 +780,7 @@ class VideoDatasetMixin:
     def _apply_frame_rate(self, data: DataBackend) -> DataBackend:
         """Set each clip's `frame_stride` and `sampled_fps` to sample it at `self.fps`.
 
-        Each clip's `frame_stride` becomes `max(1, round(native_fps / self.fps))` and
+        Each clip's `frame_stride` gets set to `max(1, round(native_fps / self.fps))` and
         its `sampled_fps` the resulting rate `native_fps / frame_stride`. A warning is
         logged for each native frame rate that `self.fps` does not divide, i.e. where
         `sampled_fps` is off from `self.fps` by more than 1%. If `self.fps` is None,
@@ -801,8 +802,7 @@ class VideoDatasetMixin:
         native_fps = [float(f) for f in data.unwrap["native_fps"]]
         strides = [max(1, round(f / self.fps)) for f in native_fps]
         sampled_fps = [f / s for f, s in zip(native_fps, strides, strict=True)]
-        # One warning per native rate; rounding merges rates that differ only by
-        # float noise in the table (e.g. 29.999999999999996 and 30.0)
+        # Rounding merges fps values that differ only by float noise in the table
         off_target = {
             (round(f, 6), s, round(e, 6))
             for f, s, e in zip(native_fps, strides, sampled_fps, strict=True)
@@ -827,7 +827,7 @@ class VideoDatasetMixin:
         Returns
         -------
         list[str]
-            The split table's columns, including the clip columns.
+            The columns of the table corresponding to the current split.
         """
         return list(self._data.columns)
 
@@ -863,7 +863,7 @@ class VideoDatasetMixin:
         Returns
         -------
         dict[str, Any]
-            The sample as returned by the host class's `_process`.
+            The sample as returned by the host video dataset class's `_process`.
 
         Raises
         ------
