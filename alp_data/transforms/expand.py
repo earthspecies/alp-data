@@ -1,19 +1,14 @@
-"""Use an arbitrary function to map each row of a table to some number of output rows.
+"""Use an arbitrary function to map each row of the backend to some number of output rows.
 
 `ExpandByFunction` expands rows based on any "row method" which takes a row dict as input and
 returns the child rows to emit.
 
-This is the template transform for e.g. making a dataset of videos into a dataset of shorter clips.
+This is the template transform for e.g. making a dataset of videos into a dataset of shorter clips
+or unrolling selection tables.
 
 Row methods are referred to in configs by the name they were registered under with
-`register_row_method`. Only registered functions can be selected from a config; no module is
-imported because of what a config says. In Python, a callable can also be passed directly.
-
-The registry is global to the Python process. A row method registered in any module (your
-script, or another module it imports) can be used by name once the code calling
-`register_row_method` has run, i.e. once its module is imported. Registrations do not carry
-over to other processes: a new process only knows alp-data's built-in row methods until it
-imports the modules registering the others. Names must be unique within a process.
+`register_row_method`. In Python, a callable can also be passed directly. The registry
+is global to the Python process.
 
 Examples
 --------
