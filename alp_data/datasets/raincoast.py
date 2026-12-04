@@ -1,14 +1,18 @@
-from typing import Any, Iterator
+from io import StringIO
+from typing import Any
 
+import pandas as pd
 from pydantic import Field
 
-from alp_data import Dataset, DatasetConfig, DatasetInfo, register_dataset
+from alp_data import Dataset, DatasetConfig, DatasetInfo, VideoDatasetMixin, register_dataset
 from alp_data.backends import BackendType
 from alp_data.dataset import register_config
 from alp_data.io import AnyPathT, anypath, read_video_at_frames
+from alp_data.transforms import validate_video_table
 
 # Paths in the split tables are relative to the bucket root
 _ROOT = "gs://esp-raincoast/"
+_ANNO_ROOT = "gs://esp-data-ingestion/raincoast/v0.2.0"
 
 
 @register_config
@@ -47,50 +51,71 @@ class RaincoastConfig(DatasetConfig):
 
 
 @register_dataset
-class MammAlps(Dataset):
-    """Raincoast: multi-view camera-trap videos of wild mammals in the Swiss Alps.
+class Raincoast(VideoDatasetMixin, Dataset):
+    """Raincoast: drone videos of northern resident killer whales.
 
     Description
     -----------
-    Raincoast ...
+    Drone footage of northern resident killer whales (NRKW) off British Columbia from the
+    2025 field season, annotated with group and individual behaviors. Each row maps to
+    one video with behavior annotations in the `selection_table` column. The selection table
+    is formatted as one row per behavior state or point event, timed in seconds from the start
+    of the video.
 
     Available Metadata Fields
     -------------------------
 
-    **Video File Path:**
-        - ``video_path``: Path to video clip (.mp4)
-
-    **Audio File Paths:**
-        - ``audio_path``: Path to original audio (.wav)
-
-    **Segmentation Map File Paths:**
-        - ``segmap_path``: Path to background segmentation maps for each frame in the clip (.npz)
+    **Video File Paths** (relative to `gs://esp-raincoast/`):
+        - ``video_path``: The video that is decoded. This is the low-resolution `.LRF` proxy
+          (1280x680) of the original `.MOV`.
+        - ``mov_video_path``: The original-resolution `.MOV`: 5120x2700 for 550 videos,
+          3840x2160 for 17 and 4096x2160 for 1.
 
     **Recording Metadata:**
-        - ``start_s``, ``end_s``, ``duration_seconds``: time range from beginning to end of clip,
-        ``start_s`` = 0 and ``end_s`` = ``duration_seconds`` for all clips in benchmark 1
-        - ``activity``: high-level behavior label exhibited in clip
-        - ``species``: species of individual animal shown in clip
-        - ``actions``: semicolon-separated list of two actions displayed during clip; second action
-        is "none" if only one action was displayed
-        - ``num_frames``, ``average_fps``: total number of frames, frames per second
-        - ``width``, ``height``: video width and height in pixels
+        - ``obs_id``: Named after the first clip from the drone flight. An observation can
+          span several clips.
+        - ``flight``, ``date``: Drone flight and recording date.
+        - ``drone_correction``: Seconds between the annotator's clock and the drone's clock.
+        - ``num_frames``, ``native_fps``, ``duration``, ``width``, ``height``: Stream
+          metadata of ``video_path``.
+        - ``srt_path``: DJI telemetry subtitles (`.SRT`), empty where there are none.
+
+    **Selection Table**
+    The clip's annotations are stored in the ``selection_table`` column as tab-separated
+    text, and returned as a `pd.DataFrame` in `_process`. It has the columns:
+        - ``start_time``, ``end_time``: Seconds from the start of the video.
+        - ``type``: ``state`` (a span) or ``point`` (an instant, ``start_time == end_time``).
+        - ``subject``: Whale ID number, ``unknown_ID``, or ``group``.
+        - ``behavior``: Behavior label.
+        - ``other_individual``: Second whale's ID in a two-animal behavior.
+        - ``separation_seen``, ``reunion_seen``: ``yes`` / ``no``, used with
+          ``mc_separation``, ``group_split`` and ``calf_alone``.
+        - ``nursing_successful``: ``success``, ``tentative`` or ``none``, for ``nursing``.
+        - ``sharer_or_recipient``: ``sharer`` or ``recipient``, for ``prey_sharing``.
+        - ``orientation``: ``side`` or ``belly_up``, for ``rolling``.
+        - ``behavioral_category``: ``Group``, ``indiv``, ``indiv_social``,
+          ``indiv_mouvement``, ``indiv_prey``, or ``0Synch`` for ``synch_timestamp``
+          points used to sync clocks.
+        - ``comment``: Annotator notes. If the start and stop rows of a state carry
+          different notes, they are joined as ``"<start> | <stop>"``.
+
+        Fields that don't apply to a row are missing (``NaN``).
 
     **Frame Sampling:**
-        - ``start_frame``, ``end_frame``: frame range to decode, by default the whole clip
-        - ``video_fps``: native frame rate of the clip
-        - ``frame_stride``, ``fps``: decoding stride and resulting frame rate, by default
-        1 and ``video_fps``; overwritten when ``frames_per_second`` is set
+        - ``start_frame``, ``end_frame``: Frame range to decode, by default the whole clip.
+        - ``frame_stride``, ``sampled_fps``: Decoding stride and resulting frame rate, by
+          default 1 and ``native_fps``. Overwritten when ``frames_per_second`` is set.
 
     **Split:**
-        - ``split``: one of "train", "val", or "test"
+        - ``split``: One of "train", "val" or "test". Whole recording days are kept in a
+          single split.
 
     Available Splits
     ----------------
-    - ``benchmark-1-train``: Training set (benchmark 1 split from MammAlps paper)
-    - ``benchmark-1-val``: Validation set (benchmark 1 split from MammAlps paper)
-    - ``benchmark-1-test``: Test set (benchmark 1 split from MammAlps paper)
-    - ``benchmark-1-all``: Complete dataset (train + val + test)
+    - ``train``: Training set
+    - ``val``: Validation set
+    - ``test``: Test set
+    - ``all``: Complete dataset (train + val + test)
 
     """
 
@@ -98,18 +123,17 @@ class MammAlps(Dataset):
         name="raincoast",
         owner="kai",
         split_paths={
-            "all": f"{_ROOT}/metadata/all.csv",
-            "benchmark-1-train": f"{_ROOT}/metadata/train.csv",
-            "benchmark-1-val": f"{_ROOT}/metadata/val.csv",
-            "benchmark-1-test": f"{_ROOT}/metadata/test.csv",
+            "all": f"{_ANNO_ROOT}/metadata/all.csv",
+            "train": f"{_ANNO_ROOT}/metadata/train.csv",
+            "val": f"{_ANNO_ROOT}/metadata/val.csv",
+            "test": f"{_ANNO_ROOT}/metadata/test.csv",
         },
-        version="0.1.0",
+        version="0.2.0",
         description=(
-            "Multi-view, multi-modal camera-trap recordings of wild mammals in the Swiss "
-            "Alps, annotated with species, activity, and action labels."
+            "Drone camera recordings of killer whales off the coast of British Columbia, "
+            "collected by Valeria Vergara's lab at Raincoast."
         ),
-        sources=[
-        ],
+        sources=["esp-raincoast"],
         license="CC BY-NC 4.0",
     )
 
@@ -121,13 +145,12 @@ class MammAlps(Dataset):
         frames_per_second: float | None = None,
         backend: BackendType = "polars",
     ) -> None:
-        """Initialize the MammAlps dataset.
+        """Initialize the Raincoast dataset.
 
         Parameters
         ----------
         split : str, optional
-            The split to load, one of `info.split_paths` keys. By default
-            "benchmark-1-train".
+            The split to load, one of `info.split_paths` keys. By default "train".
         output_take_and_give : dict[str, str] | None, optional
             A dictionary mapping the original column names to the new column names.
             It acts as a filter as well.
@@ -135,27 +158,23 @@ class MammAlps(Dataset):
             Dataset root.
         frames_per_second : float | None, optional
             Frame rate to sample videos at. Each video's `frame_stride` is set to
-            `max(1, round(video_fps / frames_per_second))` and its `fps` column to
-            the resulting rate `video_fps / frame_stride`. If None, videos are read
-            at their native frame rate.
+            `max(1, round(native_fps / frames_per_second))` and its `sampled_fps`
+            column to the resulting rate `native_fps / frame_stride`. If None, videos
+            are read at their native frame rate.
         backend : BackendType, optional
             The backend to use ("pandas" or "polars"), by default "polars".
 
         Raises
         ------
+        LookupError
+            If `split` is not a key of `info.split_paths`.
         ValueError
-            If `frames_per_second` is not a positive number.
-
-        Notes
-        -----
-        Loading raises `LookupError` if `split` is not a key of `info.split_paths`.
-        """
-        if frames_per_second is not None and (
-            isinstance(frames_per_second, bool)
-            or not isinstance(frames_per_second, (int, float))
-            or frames_per_second <= 0
-        ):
-            raise ValueError(f"frames_per_second must be a number > 0, got {frames_per_second!r}")
+            If `frames_per_second` is not a positive number, or if the loaded table
+            fails `validate_video_table`.
+        """  # noqa: DOC502 - ValueError is raised by _validate_frames_per_second
+        self._validate_frames_per_second(frames_per_second)
+        if split not in self.info.split_paths:
+            raise LookupError(f"Invalid split: {split}. Expected one of {self.available_splits}")
         super().__init__(output_take_and_give, backend=backend)
         self.split = split
         self.data_root = anypath(_ROOT if data_root is None else data_root)
@@ -163,64 +182,32 @@ class MammAlps(Dataset):
         self._data = None
         self._load()
 
-    @property
-    def columns(self) -> list[str]:
-        """Return the columns of the dataset.
-
-        Returns
-        -------
-        list[str]
-            The split table's columns, including the clip columns.
-        """
-        return list(self._data.columns)
-
-    @property
-    def available_splits(self) -> list[str]:
-        """Return the available splits of the dataset.
-
-        Returns
-        -------
-        list[str]
-            The keys of `info.split_paths`.
-        """
-        return list(self.info.split_paths.keys())
-
     def _load(self) -> None:
         """Read the split's table into the backend.
 
-        If `frames_per_second` was set, `frame_stride` and `fps` are overwritten to
+        If `frames_per_second` was set, `frame_stride` and `sampled_fps` are overwritten to
         sample each clip at that rate.
 
         Raises
         ------
-        LookupError
-            If `self.split` is not a key of `info.split_paths`.
-        """
-        if self.split not in self.info.split_paths:
-            raise LookupError(
-                f"Invalid split: {self.split}. Expected one of {self.available_splits}"
-            )
+        ValueError
+            If the loaded table fails `validate_video_table`.
+        """  # noqa: DOC502 - raised by `validate_video_table`, not directly
         location = self.info.split_paths[self.split]
         # Read empty strings as nulls but keep literal values such as "None"
         data = self._backend_class.from_csv(
             location, keep_default_na=False, na_values=[""], null_values=[]
         )
-
-        # The tables default to native frame rate (`frame_stride` 1, `fps` = `video_fps`)
-        if self.fps is not None:
-            video_fps = [float(f) for f in data.unwrap["video_fps"]]
-            strides = [max(1, round(f / self.fps)) for f in video_fps]
-            data = data.add_column("frame_stride", strides)
-            data = data.add_column("fps", [f / s for f, s in zip(video_fps, strides, strict=True)])
-        self._data = data
+        validate_video_table(data)
+        self._data = self._apply_frame_rate(data)
 
     @classmethod
-    def from_config(cls, dataset_config: MammAlpsConfig) -> tuple["MammAlps", dict[str, Any]]:
+    def from_config(cls, dataset_config: RaincoastConfig) -> tuple["Raincoast", dict[str, Any]]:
         """Create a Dataset instance from a configuration.
 
         Parameters
         ----------
-        dataset_config : MammAlpsConfig
+        dataset_config : RaincoastConfig
             Configuration for the dataset. Its `split` must be one of
             `info.split_paths` keys. A plain `DatasetConfig` (e.g. inside a
             concat or chain config) also works; `frames_per_second` is then read
@@ -228,7 +215,7 @@ class MammAlps(Dataset):
 
         Returns
         -------
-        tuple[MammAlps, dict[str, Any]]
+        tuple[Raincoast, dict[str, Any]]
             A tuple containing the dataset instance and metadata.
             If the dataset_config contains transformations, they will be applied
             and the metadata will be returned as dict, otherwise an empty dict.
@@ -239,7 +226,7 @@ class MammAlps(Dataset):
             If `dataset_config.streaming` is True; streaming is not supported.
         """
         if dataset_config.streaming:
-            raise ValueError("MammAlps does not support streaming.")
+            raise ValueError("Raincoast does not support streaming.")
         ds = cls(
             split=dataset_config.split,
             output_take_and_give=dataset_config.output_take_and_give,
@@ -266,7 +253,8 @@ class MammAlps(Dataset):
         -------
         dict[str, Any]
             The row with the decoded clip under `video`, a `uint8` `np.ndarray` of
-            shape `(num_frames, 3, height, width)`.
+            shape `(num_frames, 3, height, width)`, and `selection_table` parsed into
+            a `pd.DataFrame`.
         """
         row["video"] = read_video_at_frames(
             self.data_root / row["video_path"],
@@ -275,68 +263,8 @@ class MammAlps(Dataset):
             stride=int(row["frame_stride"]),
         )
 
+        row["selection_table"] = pd.read_csv(StringIO(row["selection_table"]), sep="\t")
+
         if self.output_take_and_give:
             return {new: row[old] for old, new in self.output_take_and_give.items()}
         return row
-
-    def __len__(self) -> int:
-        """Return the number of samples in the dataset.
-
-        Returns
-        -------
-        int
-            Number of samples in the current split.
-        """
-        return len(self._data)
-
-    def __getitem__(self, idx: int) -> dict[str, Any]:
-        """Get a specific sample from the dataset.
-
-        Parameters
-        ----------
-        idx : int
-            Index of the sample to get.
-
-        Returns
-        -------
-        dict[str, Any]
-            A dictionary containing the sample, with the decoded clip under `video`,
-            a `uint8` `np.ndarray` of shape `(num_frames, 3, height, width)`.
-
-        Raises
-        ------
-        IndexError
-            If `idx` is out of range.
-        """
-        if not -len(self) <= idx < len(self):
-            raise IndexError(f"Index {idx} out of range for dataset of size {len(self)}")
-        return self._process(self._data[idx])
-
-    def __iter__(self) -> Iterator[dict[str, Any]]:
-        """Iterate over samples in the dataset.
-
-        Yields
-        ------
-        dict[str, Any]
-            Each sample in the dataset.
-        """
-        for row in self._data:
-            yield self._process(row)
-
-    def __str__(self) -> str:
-        """Return a string representation of the dataset.
-
-        Returns
-        -------
-        str
-            A string representation of the dataset including its name, version,
-            split, size and sources.
-        """
-        return (
-            f"{self.info.name} (v{self.info.version}), split='{self.split}'\n"
-            f"  Rows: {len(self)}\n"
-            f"  Description: {self.info.description}\n"
-            f"  Sources: {', '.join(self.info.sources)}\n"
-            f"  License: {self.info.license}\n"
-            f"  Available splits: {', '.join(self.available_splits)}"
-        )
