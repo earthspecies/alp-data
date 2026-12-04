@@ -265,7 +265,7 @@ class PandasBackend(DataBackend):
         elif isinstance(key, (list, slice)):
             # Return multiple rows as new backend (not streaming)
             # .iloc handles both list and slice
-            return PandasBackend(self._df.iloc[key], streaming=False)
+            return PandasBackend(self._df.iloc[key].reset_index(drop=True), streaming=False)
         else:
             raise TypeError(f"Unsupported index type: {type(key)}")
 
@@ -309,6 +309,26 @@ class PandasBackend(DataBackend):
             # Eager mode: iterate through loaded DataFrame
             for idx in range(len(self._df)):
                 yield self._df.iloc[idx].to_dict()
+
+    def to_records(self) -> list[dict[str, Any]]:
+        """Convert the whole table to a list of row dictionaries.
+
+        Iterating reads each row with `iloc` so it upcasts integers to floats in
+        an all-numeric table, while `to_dict("records")` converts column by column
+        and keeps each column's type. It is also much faster on large tables.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            One dictionary per row, mapping column names to values.
+
+        Raises
+        ------
+        RuntimeError
+            If the backend is in streaming mode.
+        """  # noqa: DOC502 - raised by `_ensure_not_streaming`, not directly
+        self._ensure_not_streaming("to_records")
+        return self._df.to_dict("records")
 
     def _ensure_not_streaming(self, operation: str) -> None:
         """Raise error if in streaming mode for operations that require
