@@ -2,7 +2,6 @@
 
 import json
 import logging
-import os
 import subprocess
 import tempfile
 import urllib.parse
@@ -29,12 +28,9 @@ from alp_data.io.paths import (
 
 logger = logging.getLogger("alp_data")
 
-# Segment reads of remote files: "ffmpeg" (default) streams a `gs://` or `http(s)://`
-# range through one ffmpeg process per read, and downloads `r2://`/`s3://` files whole;
-# "sfseek" opens the object with a block cache and seeks with libsndfile (WAV/FLAC/OGG
-# only; any other format, or any error, takes the default route). Read per call so a job
-# can set it before the dataloader workers start.
-_SEGMENT_READER_ENV = "ALP_DATA_SEGMENT_READER"
+# Segment reads of remote WAV/FLAC/OGG files open the object with a block cache and seek
+# with libsndfile ("sfseek"). Other formats, and any sfseek error, stream a `gs://` or
+# `http(s)://` range through one ffmpeg process, or download `r2://`/`s3://` files whole.
 _SFSEEK_SUFFIXES = frozenset({".wav", ".flac", ".ogg"})
 _SFSEEK_PATH_TYPES = (PureGSPath, PureR2Path, PureHTTPSPath, PureHTTPPath)
 _SFSEEK_BLOCK_SIZE = 2**18
@@ -50,9 +46,8 @@ def _warn_sfseek_fallback_once(cause: str) -> None:
         Short, stable description of the failure (the exception type).
     """
     logger.warning(
-        "%s=sfseek segment read failed (%s); using the default reader instead. "
+        "sfseek segment read failed (%s); using the ffmpeg/download reader instead. "
         "Further failures with this cause are logged at DEBUG.",
-        _SEGMENT_READER_ENV,
         cause,
     )
 
@@ -721,19 +716,18 @@ def read_audio(
     Reads the entire file by default, or a time range when `start_time` (and
     optionally `end_time`) is given.
 
-    When a time range is requested on a GCS (``gs://``) path or an
-    ``http://``/``https://`` URL, the segment is streamed directly via ffmpeg
-    HTTP range requests, avoiding a full-file download. If ffmpeg is
-    unavailable (binary missing, no credentials, or a decode error), the read
-    falls back to downloading the file and decoding the segment, logging a
-    warning once per distinct cause. ``r2://``/``s3://`` segments are read by
-    downloading the file.
+    When a time range is requested on a remote WAV/FLAC/OGG file (``gs://``,
+    ``r2://``/``s3://`` or ``http(s)://``), the segment is read by seeking with
+    libsndfile over a block-cached handle: no subprocess, and only the blocks
+    covering the segment are fetched. Other formats, and any error in that
+    read (logged as a warning once per distinct cause), take the routes below.
 
-    With `ALP_DATA_SEGMENT_READER=sfseek` set, WAV/FLAC/OGG segments of
-    ``gs://``, ``r2://``/``s3://`` and ``http(s)://`` paths are read instead by
-    seeking with libsndfile over a block-cached handle (no subprocess, and only
-    the blocks covering the segment are fetched). On any error the read takes
-    the route above, with one warning per distinct cause.
+    A time range on a GCS (``gs://``) path or an ``http://``/``https://`` URL
+    is streamed via ffmpeg HTTP range requests, avoiding a full-file download.
+    If ffmpeg is unavailable (binary missing, no credentials, or a decode
+    error), the read falls back to downloading the file and decoding the
+    segment, logging a warning once per distinct cause. ``r2://``/``s3://``
+    segments are read by downloading the file.
 
     Parameters
     ----------
@@ -747,7 +741,7 @@ def read_audio(
     input_sr : int or None, optional
         Expected sample rate. If provided, used for validation.
     anonymous : bool or None, optional
-        For the ffmpeg GCS segment path only. None (default) auto-detects:
+        For GCS segment reads only. None (default) auto-detects:
         authenticate when ambient credentials are available (works for public
         and private buckets) and access anonymously otherwise. True forces
         anonymous access; False forces authentication. Has no effect on local,
@@ -782,7 +776,6 @@ def read_audio(
 
         if (
             isinstance(file_path, _SFSEEK_PATH_TYPES)
-            and os.environ.get(_SEGMENT_READER_ENV) == "sfseek"
             and file_path.suffix.lower() in _SFSEEK_SUFFIXES
         ):
             try:

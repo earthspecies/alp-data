@@ -504,37 +504,35 @@ def _route_spies(monkeypatch, sfseek_error: Exception | None = None) -> dict[str
 
 
 @pytest.mark.parametrize(
-    ("path", "default_route"),
+    "path",
     [
-        ("gs://bucket/a.wav", "ffmpeg"),
-        ("https://host/a.flac", "ffmpeg"),
-        ("http://host/a.ogg", "ffmpeg"),
-        ("r2://bucket/a.wav", "by_time"),
-        ("s3://bucket/a.wav", "by_time"),
+        "gs://bucket/a.wav",
+        "gs://bucket/a.WAV",
+        "https://host/a.flac",
+        "http://host/a.ogg",
+        "r2://bucket/a.wav",
+        "s3://bucket/a.wav",
     ],
 )
-def test_read_audio_segment_reader_routes(monkeypatch, path, default_route) -> None:
-    """Without the flag each remote scheme keeps its reader; with it, sfseek reads it."""
-    monkeypatch.delenv("ALP_DATA_SEGMENT_READER", raising=False)
+def test_read_audio_remote_segments_use_sfseek(monkeypatch, path) -> None:
+    """A WAV/FLAC/OGG segment on any remote scheme is read by sfseek alone."""
     calls = _route_spies(monkeypatch)
-    read_audio(path, start_time=0.0, end_time=1.0)
-    assert calls == {"sfseek": 0, "ffmpeg": 0, "by_time": 0} | {default_route: 1}
-
-    monkeypatch.setenv("ALP_DATA_SEGMENT_READER", "sfseek")
-    calls = _route_spies(monkeypatch)
-    _, sr = read_audio(path.replace(".wav", ".WAV"), start_time=0.0, end_time=1.0)
+    _, sr = read_audio(path, start_time=0.0, end_time=1.0)
     assert sr == 1
     assert calls == {"sfseek": 1, "ffmpeg": 0, "by_time": 0}
 
 
-def test_read_audio_segment_reader_sfseek_skips_other_formats(monkeypatch) -> None:
-    """Formats outside WAV/FLAC/OGG stay on the default reader even with the flag set."""
-    monkeypatch.setenv("ALP_DATA_SEGMENT_READER", "sfseek")
+@pytest.mark.parametrize(
+    ("path", "route"),
+    [("gs://bucket/a.mp3", "ffmpeg"), ("https://host/a.m4a", "ffmpeg"), ("r2://bucket/a.mp3", "by_time")],
+)
+def test_read_audio_other_formats_skip_sfseek(monkeypatch, path, route) -> None:
+    """Formats outside WAV/FLAC/OGG keep the ffmpeg or download reader."""
     calls = _route_spies(monkeypatch)
 
-    read_audio("gs://bucket/a.mp3", start_time=0.0, end_time=1.0)
+    read_audio(path, start_time=0.0, end_time=1.0)
 
-    assert calls == {"sfseek": 0, "ffmpeg": 1, "by_time": 0}
+    assert calls == {"sfseek": 0, "ffmpeg": 0, "by_time": 0} | {route: 1}
 
 
 @pytest.mark.parametrize(
@@ -545,7 +543,6 @@ def test_read_audio_segment_reader_sfseek_falls_back_with_one_warning(
 ) -> None:
     """An sfseek failure takes the default route and warns once per cause."""
     read_utils._warn_sfseek_fallback_once.cache_clear()
-    monkeypatch.setenv("ALP_DATA_SEGMENT_READER", "sfseek")
     calls = _route_spies(monkeypatch, sfseek_error=RuntimeError("boom"))
 
     with caplog.at_level("WARNING", logger="alp_data"):
@@ -566,9 +563,7 @@ _LONG_TONE = "gs://esp-ci-cd-tests/esp-data-tests/long_tone_600s_16k_float.wav"
 def test_sfseek_matches_ffmpeg_on_existing_gcs_file(monkeypatch) -> None:
     """A long float WAV already in the test bucket: sfseek equals the ffmpeg reader."""
     path = _LONG_TONE
-    monkeypatch.delenv("ALP_DATA_SEGMENT_READER", raising=False)
-    expected, expected_sr = read_audio(path, start_time=123.5, end_time=128.5)
-    monkeypatch.setenv("ALP_DATA_SEGMENT_READER", "sfseek")
+    expected, expected_sr = read_utils._read_audio_ffmpeg(read_utils.anypath(path), 123.5, 128.5)
     monkeypatch.setattr(read_utils, "_read_audio_ffmpeg", _fail_if_called)
 
     audio, sr = read_audio(path, start_time=123.5, end_time=128.5)
