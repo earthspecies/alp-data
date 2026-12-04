@@ -12,13 +12,133 @@ import librosa
 import numpy as np
 import soundfile as sf
 import yaml
+from fsspec import AbstractFileSystem
 from soundfile import LibsndfileError
 
 from alp_data.io.auth import GCSAuthError, get_gcs_token, get_gcs_token_if_available
-from alp_data.io.filesystem import filesystem_from_path
-from alp_data.io.paths import AnyPathT, PureGSPath, PureHTTPPath, PureHTTPSPath, anypath
+from alp_data.io.filesystem import filesystem, filesystem_from_path
+from alp_data.io.paths import (
+    AnyPathT,
+    PureGSPath,
+    PureHTTPPath,
+    PureHTTPSPath,
+    PureR2Path,
+    anypath,
+)
 
 logger = logging.getLogger("alp_data")
+
+# Segment reads of remote WAV/FLAC/OGG files open the object with a block cache and seek
+# with libsndfile ("sfseek"). Other formats, and any sfseek error, stream a `gs://` or
+# `http(s)://` range through one ffmpeg process, or download `r2://`/`s3://` files whole.
+_SFSEEK_SUFFIXES = frozenset({".wav", ".flac", ".ogg"})
+_SFSEEK_PATH_TYPES = (PureGSPath, PureR2Path, PureHTTPSPath, PureHTTPPath)
+_SFSEEK_BLOCK_SIZE = 2**18
+
+
+@lru_cache(maxsize=None)
+def _warn_sfseek_fallback_once(cause: str) -> None:
+    """Warn at most once per distinct `cause` that an sfseek read fell back.
+
+    Parameters
+    ----------
+    cause : str
+        Short, stable description of the failure (the exception type).
+    """
+    logger.warning(
+        "sfseek segment read failed (%s); using the ffmpeg/download reader instead. "
+        "Further failures with this cause are logged at DEBUG.",
+        cause,
+    )
+
+
+def _sfseek_filesystem(
+    file_path: PureGSPath | PureR2Path | PureHTTPSPath | PureHTTPPath, anonymous: bool | None
+) -> AbstractFileSystem:
+    """Return the filesystem an sfseek read opens `file_path` with.
+
+    `anonymous` applies to `gs://` paths only, as in `_read_audio_ffmpeg`: True reads
+    without credentials, False requires them, None uses them when available.
+
+    Parameters
+    ----------
+    file_path : PureGSPath or PureR2Path or PureHTTPSPath or PureHTTPPath
+        Path to read.
+    anonymous : bool or None
+        GCS credential mode.
+
+    Returns
+    -------
+    AbstractFileSystem
+        An fsspec filesystem.
+    """
+    if isinstance(file_path, PureGSPath) and anonymous is True:
+        return filesystem("gcs", token="anon")
+    if isinstance(file_path, PureGSPath) and anonymous is False:
+        return filesystem("gcs", token="google_default")
+    return filesystem_from_path(file_path)
+
+
+def _read_audio_sfseek(
+    file_path: PureGSPath | PureR2Path | PureHTTPSPath | PureHTTPPath,
+    start_time: float,
+    end_time: float | None,
+    input_sr: int | None = None,
+    anonymous: bool | None = None,
+) -> tuple[np.ndarray, int]:
+    """Read a remote audio segment by seeking with libsndfile over a block-cached handle.
+
+    Only the header and the blocks that cover the segment are fetched (256 KiB blocks,
+    several kept so the backward seeks of FLAC/Ogg decoding are served from cache),
+    with no subprocess. Output follows the `soundfile.read` convention, float32.
+
+    Parameters
+    ----------
+    file_path : PureGSPath or PureR2Path or PureHTTPSPath or PureHTTPPath
+        Path of a WAV, FLAC or OGG file. An HTTP(S) server must report the size and
+        accept range requests.
+    start_time : float
+        Start time in seconds.
+    end_time : float or None
+        End time in seconds; None reads to the end of the file.
+    input_sr : int or None, optional
+        Expected sample rate; a warning is logged when the file's differs.
+    anonymous : bool or None, optional
+        GCS credential mode, as in `read_audio`. Ignored for other paths.
+
+    Returns
+    -------
+    tuple[np.ndarray, int]
+        Audio data, shape `(frames,)` for mono or `(frames, channels)`, and the
+        sample rate in Hz.
+
+    Raises
+    ------
+    OSError
+        If the object cannot be opened (missing, no access, or, with
+        `anonymous=False`, no credentials), or the HTTP server does not support
+        range requests.
+    soundfile.LibsndfileError
+        If libsndfile cannot decode or seek the file.
+
+    Notes
+    -----
+    `read_audio` catches any exception from here and falls back to the default reader.
+    """  # noqa: DOC502 - raised by the filesystem or libsndfile, not directly
+    fs = _sfseek_filesystem(file_path, anonymous)
+    with (
+        fs.open(str(file_path), "rb", block_size=_SFSEEK_BLOCK_SIZE, cache_type="blockcache") as f,
+        sf.SoundFile(f) as snd,
+    ):
+        sr = snd.samplerate
+        if input_sr is not None and input_sr != sr:
+            logger.warning(f"Input sample rate {input_sr} doesn't match file sample rate {sr}")
+        start = min(max(int(round(start_time * sr)), 0), snd.frames)
+        stop = snd.frames if end_time is None else min(int(round(end_time * sr)), snd.frames)
+        if start:
+            snd.seek(start)
+        audio = snd.read(max(stop - start, 0), dtype="float32", always_2d=False)
+    return audio, sr
 
 
 # ---- FFMPEG READ UTILS -----
@@ -596,12 +716,18 @@ def read_audio(
     Reads the entire file by default, or a time range when `start_time` (and
     optionally `end_time`) is given.
 
-    When a time range is requested on a GCS (``gs://``) path or an
-    ``http://``/``https://`` URL, the segment is streamed directly via ffmpeg
-    HTTP range requests, avoiding a full-file download. If ffmpeg is unavailable
-    (binary missing, no credentials, or a decode error), the read falls back to
-    downloading the file and decoding the segment, logging a warning once per
-    distinct cause.
+    When a time range is requested on a remote WAV/FLAC/OGG file (``gs://``,
+    ``r2://``/``s3://`` or ``http(s)://``), the segment is read by seeking with
+    libsndfile over a block-cached handle: no subprocess, and only the blocks
+    covering the segment are fetched. Other formats, and any error in that
+    read (logged as a warning once per distinct cause), take the routes below.
+
+    A time range on a GCS (``gs://``) path or an ``http://``/``https://`` URL
+    is streamed via ffmpeg HTTP range requests, avoiding a full-file download.
+    If ffmpeg is unavailable (binary missing, no credentials, or a decode
+    error), the read falls back to downloading the file and decoding the
+    segment, logging a warning once per distinct cause. ``r2://``/``s3://``
+    segments are read by downloading the file.
 
     Parameters
     ----------
@@ -615,7 +741,7 @@ def read_audio(
     input_sr : int or None, optional
         Expected sample rate. If provided, used for validation.
     anonymous : bool or None, optional
-        For the ffmpeg GCS segment path only. None (default) auto-detects:
+        For GCS segment reads only. None (default) auto-detects:
         authenticate when ambient credentials are available (works for public
         and private buckets) and access anonymously otherwise. True forces
         anonymous access; False forces authentication. Has no effect on local,
@@ -648,6 +774,17 @@ def read_audio(
         if end_time is not None and end_time <= start_time:
             raise ValueError("end_time must be greater than start_time")
 
+        if (
+            isinstance(file_path, _SFSEEK_PATH_TYPES)
+            and file_path.suffix.lower() in _SFSEEK_SUFFIXES
+        ):
+            try:
+                return _read_audio_sfseek(
+                    file_path, start_time, end_time, input_sr=input_sr, anonymous=anonymous
+                )
+            except Exception as e:  # noqa: BLE001 - any failure takes the default route
+                _warn_sfseek_fallback_once(type(e).__name__)
+                logger.debug("sfseek segment read failed for %s: %s", file_path, e)
         if isinstance(file_path, (PureGSPath, PureHTTPSPath, PureHTTPPath)):
             try:
                 return _read_audio_ffmpeg(
