@@ -1,6 +1,6 @@
 import random
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 import pandas as pd
 import polars as pl
@@ -8,7 +8,14 @@ import pytest
 from pydantic import BaseModel
 
 import alp_data.dataset as alp_data_dataset
-from alp_data import Dataset, DatasetConfig, DatasetInfo, dataset_from_config, register_dataset
+from alp_data import (
+    Dataset,
+    DatasetConfig,
+    DatasetInfo,
+    VideoDatasetMixin,
+    dataset_from_config,
+    register_dataset,
+)
 from alp_data.backends import PandasBackend, PolarsBackend
 from alp_data.backends.protocol import DataBackend
 from alp_data.datasets import MammAlps
@@ -444,7 +451,7 @@ def example_video_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ty
     )
 
     @register_dataset
-    class ExampleVideoDataset(Dataset):
+    class ExampleVideoDataset(VideoDatasetMixin, Dataset):
         info = DatasetInfo(
             name=EXAMPLE_DATASET,
             owner="test",
@@ -458,15 +465,9 @@ def example_video_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ty
         def __init__(self, split: str = EXAMPLE_SPLIT, backend: str = "polars") -> None:
             super().__init__(backend=backend)
             self.split = split
+            self.fps = None
+            self._data = None
             self._load()
-
-        @property
-        def available_splits(self) -> list[str]:
-            return list(self.info.split_paths)
-
-        @property
-        def columns(self) -> list[str]:
-            return list(self._data.columns)
 
         def _load(self) -> None:
             self._data = self._backend_class.from_csv(self.info.split_paths[self.split])
@@ -477,19 +478,6 @@ def example_video_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ty
             if cfg.transformations:
                 return ds, ds.apply_transformations(cfg.transformations)
             return ds, {}
-
-        def __len__(self) -> int:
-            return len(self._data)
-
-        def __getitem__(self, idx: int) -> dict[str, Any]:
-            return self._process(self._data[idx])
-
-        def __iter__(self) -> Iterator[dict[str, Any]]:
-            for row in self._data:
-                yield self._process(row)
-
-        def __str__(self) -> str:
-            return EXAMPLE_DATASET
 
         def _process(self, row: dict[str, Any]) -> dict[str, Any]:
             row["video"] = read_video_at_frames(

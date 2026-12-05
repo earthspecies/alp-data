@@ -6,6 +6,7 @@ from .dataset import (
     Dataset,
     DatasetConfig,
     DatasetInfo,
+    VideoDatasetMixin,
     dataset_class_from_name,
     dataset_from_config,
     list_registered_datasets,
@@ -100,4 +101,5 @@ __all__ = [
     "DCLDE2026",
     "DinardoDolphinWhistles",
     "GibbonSolos",
+    "VideoDatasetMixin",
 ]
