@@ -17,15 +17,16 @@ into shorter clips.
 
 Transformations
 ---------------
-1. Handle missing values ('NA' and the one instance of "None" under `nursing_successful`).
-2. Rewrite file paths to match relative paths from the bucket root.
-3. Probe the video at `video_path` for `num_frames`, `native_fps`, `duration`, `width` and `height`.
-4. Calculate times for behaviors in selection table as `time_corrected - drone_correction`.
-   A clip starts at the time in its MOV filename (`_<MMDDYYYY>_<HHMMSS>.MOV`).
-5. Pair `START`s and `STOP`s into states per (`observation_id`, `subject`, `behavior`).
-   A `POINT` is a span with `start == end`. Annotation columns are taken from the `START` row,
-   falling back to the `STOP` row. If START and STOP rows have different comments, they are joined
-   as `"<start> | <stop>"`.
+- Handle missing values ('NA' and the one instance of "None" under `nursing_successful`).
+- Rewrite file paths to match relative paths from the bucket root. `video_path` is the clip's
+  LRF proxy, or its MOV where there is no LRF.
+- Probe the video at `video_path` for `num_frames`, `native_fps`, `duration`, `width` and `height`.
+- Calculate times for behaviors in selection table as `time_corrected - drone_correction`.
+  A clip starts at the time in its MOV filename (`_<MMDDYYYY>_<HHMMSS>.MOV`).
+- Pair `START`s and `STOP`s into states per (`observation_id`, `subject`, `behavior`).
+  A `POINT` is a span with `start == end`. Annotation columns are taken from the `START` row,
+  falling back to the `STOP` row. If START and STOP rows have different comments, they are joined
+  as `"<start> | <stop>"`.
 
 Usage:
     uv run python scripts/data_preprocessing_scripts/raincoast_by_video.py
@@ -107,7 +108,7 @@ _CLIP_NAME = re.compile(r"(?P<stem>.+)_(?P<date>\d{8})_(?P<time>\d{6})\.(?P<ext>
 
 
 def read_events(path: str) -> pd.DataFrame:
-    """Read the raw export and apply the cleaning in step 1.
+    """Read the raw export and clean its missing values and labels.
 
     Parameters
     ----------
@@ -251,7 +252,7 @@ def resolve_mov(media_file_name: str, movs: dict[str, str]) -> str | None:
 
 
 def video_table(events: pd.DataFrame, index: dict[str, dict[str, str]]) -> pd.DataFrame:
-    """Build one row per annotated clip with its bucket paths (steps 2 and 4).
+    """Build one row per annotated clip with its bucket paths.
 
     Parameters
     ----------
@@ -296,7 +297,7 @@ def video_table(events: pd.DataFrame, index: dict[str, dict[str, str]]) -> pd.Da
 
 
 def probe(paths: list[str], workers: int = 16) -> pd.DataFrame:
-    """Read each video's stream metadata from its container header (step 3).
+    """Read each video's stream metadata from its container header.
 
     Parameters
     ----------
@@ -328,7 +329,7 @@ def probe(paths: list[str], workers: int = 16) -> pd.DataFrame:
 
 
 def event_times(events: pd.DataFrame) -> pd.Series:
-    """Put event timestamps on the drone clock (step 4).
+    """Put event timestamps on the drone clock.
 
     Parameters
     ----------
@@ -363,7 +364,7 @@ def merge_comments(start: pd.Series, stop: pd.Series) -> pd.Series:
 
 
 def behaviour_spans(events: pd.DataFrame) -> pd.DataFrame:
-    """Turn events into spans: paired `START`/`STOP` states and `POINT`s (step 5).
+    """Turn events into spans: paired `START`/`STOP` states and `POINT`s.
 
     Events are paired within each (`observation_id`, `subject`, `behavior`), last in,
     first out. `subject` is part of the key because two animals can show one behaviour at
@@ -408,7 +409,7 @@ def behaviour_spans(events: pd.DataFrame) -> pd.DataFrame:
 
 
 def place_in_clips(spans: pd.DataFrame, videos: pd.DataFrame, decimals: int = 3) -> pd.DataFrame:
-    """Locate every span in each clip of its observation that it overlaps (step 6).
+    """Locate every span in each clip of its observation that it overlaps.
 
     Parameters
     ----------
@@ -452,7 +453,7 @@ def place_in_clips(spans: pd.DataFrame, videos: pd.DataFrame, decimals: int = 3)
 
 
 def selection_tables(placed: pd.DataFrame, videos: pd.DataFrame) -> pd.Series:
-    """Write each clip's spans as tab-separated text (step 7).
+    """Write each clip's spans as tab-separated text.
 
     Parameters
     ----------
@@ -484,7 +485,7 @@ def selection_tables(placed: pd.DataFrame, videos: pd.DataFrame) -> pd.Series:
 
 
 def build(raw_csv: str, splits_csv: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Run every step and return the output table.
+    """Build the output table from the raw export and the splits.
 
     Parameters
     ----------

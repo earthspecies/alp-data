@@ -67,7 +67,8 @@ class Raincoast(VideoDatasetMixin, Dataset):
 
     **Video File Paths** (relative to `gs://esp-raincoast/`):
         - ``video_path``: The video that is decoded. This is the low-resolution `.LRF` proxy
-          (1280x680) of the original `.MOV`.
+          (1280x680) of the original `.MOV`, or the `.MOV` itself for the 7 clips that have
+          no `.LRF`.
         - ``mov_video_path``: The original-resolution `.MOV`: 5120x2700 for 550 videos,
           3840x2160 for 17 and 4096x2160 for 1.
 
