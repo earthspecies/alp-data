@@ -87,7 +87,7 @@ class Raincoast(VideoDatasetMixin, Dataset):
         - ``type``: ``state`` (a span) or ``point`` (an instant, ``start_time == end_time``).
         - ``subject``: Whale ID number, ``unknown_ID``, or ``group``.
         - ``behavior``: Behavior label.
-        - ``other_individual``: Second whale's ID in a two-animal behavior.
+        - ``other_individual``: Second whale's ID, if the behavior involves two whales.
         - ``separation_seen``, ``reunion_seen``: ``yes`` / ``no``, used with
           ``mc_separation``, ``group_split`` and ``calf_alone``.
         - ``nursing_successful``: ``success``, ``tentative`` or ``none``, for ``nursing``.
@@ -130,8 +130,8 @@ class Raincoast(VideoDatasetMixin, Dataset):
         },
         version="0.2.0",
         description=(
-            "Drone camera recordings of killer whales off the coast of British Columbia, "
-            "collected by Valeria Vergara's lab at Raincoast."
+            "Drone camera recordings of killer whales off the coast of British Columbia. "
+            "Raincoast Conservation Foundation data collected by Valeria Vergara and team. "
         ),
         sources=["esp-raincoast"],
         license="CC BY-NC 4.0",
@@ -209,9 +209,7 @@ class Raincoast(VideoDatasetMixin, Dataset):
         ----------
         dataset_config : RaincoastConfig
             Configuration for the dataset. Its `split` must be one of
-            `info.split_paths` keys. A plain `DatasetConfig` (e.g. inside a
-            concat or chain config) also works; `frames_per_second` is then read
-            from its extra fields.
+            `info.split_paths` keys.
 
         Returns
         -------
