@@ -16,15 +16,15 @@ _ANNO_ROOT = "gs://esp-data-ingestion/raincoast/v0.2.0"
 
 
 @register_config
-class RaincoastConfig(DatasetConfig):
-    """Configuration for the Raincoast dataset.
+class RaincoastDroneConfig(DatasetConfig):
+    """Configuration for the Raincoast drone video dataset.
 
     Parameters
     ----------
     dataset_name : str
-        The name of the dataset. Must be "raincoast".
+        The name of the dataset. Must be "raincoast_drone".
     split : str
-        The split to load. One of `Raincoast.info.split_paths` keys, by default
+        The split to load. One of `RaincoastDrone.info.split_paths` keys, by default
         "train".
     output_take_and_give : dict[str, str] | None
         A dictionary mapping the original column names to the new column names.
@@ -41,7 +41,7 @@ class RaincoastConfig(DatasetConfig):
         Whether to use streaming mode, by default False. Not supported.
     """
 
-    dataset_name: str = "raincoast"
+    dataset_name: str = "raincoast_drone"
     split: str = "train"
     output_take_and_give: dict[str, str] | None = None
     data_root: str | AnyPathT | None = None
@@ -51,8 +51,8 @@ class RaincoastConfig(DatasetConfig):
 
 
 @register_dataset
-class Raincoast(VideoDatasetMixin, Dataset):
-    """Raincoast: drone videos of northern resident killer whales.
+class RaincoastDrone(VideoDatasetMixin, Dataset):
+    """Raincoast drone videos of northern resident killer whales.
 
     Description
     -----------
@@ -120,7 +120,7 @@ class Raincoast(VideoDatasetMixin, Dataset):
     """
 
     info = DatasetInfo(
-        name="raincoast",
+        name="raincoast_drone",
         owner="kai",
         split_paths={
             "all": f"{_ANNO_ROOT}/metadata/all.csv",
@@ -145,7 +145,7 @@ class Raincoast(VideoDatasetMixin, Dataset):
         frames_per_second: float | None = None,
         backend: BackendType = "polars",
     ) -> None:
-        """Initialize the Raincoast dataset.
+        """Initialize the Raincoast drone video dataset.
 
         Parameters
         ----------
@@ -202,18 +202,20 @@ class Raincoast(VideoDatasetMixin, Dataset):
         self._data = self._apply_frame_rate(data)
 
     @classmethod
-    def from_config(cls, dataset_config: RaincoastConfig) -> tuple["Raincoast", dict[str, Any]]:
+    def from_config(
+        cls, dataset_config: RaincoastDroneConfig
+    ) -> tuple["RaincoastDrone", dict[str, Any]]:
         """Create a Dataset instance from a configuration.
 
         Parameters
         ----------
-        dataset_config : RaincoastConfig
+        dataset_config : RaincoastDroneConfig
             Configuration for the dataset. Its `split` must be one of
             `info.split_paths` keys.
 
         Returns
         -------
-        tuple[Raincoast, dict[str, Any]]
+        tuple[RaincoastDrone, dict[str, Any]]
             A tuple containing the dataset instance and metadata.
             If the dataset_config contains transformations, they will be applied
             and the metadata will be returned as dict, otherwise an empty dict.
@@ -224,7 +226,7 @@ class Raincoast(VideoDatasetMixin, Dataset):
             If `dataset_config.streaming` is True; streaming is not supported.
         """
         if dataset_config.streaming:
-            raise ValueError("Raincoast does not support streaming.")
+            raise ValueError("RaincoastDrone does not support streaming.")
         ds = cls(
             split=dataset_config.split,
             output_take_and_give=dataset_config.output_take_and_give,

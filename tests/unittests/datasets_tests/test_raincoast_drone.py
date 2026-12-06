@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 
 from alp_data import DatasetConfig
-from alp_data.datasets import Raincoast
-from alp_data.datasets.raincoast import RaincoastConfig
+from alp_data.datasets import RaincoastDrone
+from alp_data.datasets.raincoast_drone import RaincoastDroneConfig
 from alp_data.io import exists
 
 # Local sample: 2 s, 30 fps, 64x48 clip, see tests/test_read_video.py
@@ -51,7 +51,7 @@ SELECTION_COLUMNS = [
     "behavioral_category",
     "comment",
 ]
-# As written by `raincoast_by_video.py`: tab-separated, missing values as `NA`
+# As written by `raincoast_drone_by_video.py`: tab-separated, missing values as `NA`
 SELECTION_TABLE = (
     "\t".join(SELECTION_COLUMNS)
     + "\n"
@@ -62,8 +62,8 @@ EMPTY_SELECTION_TABLE = "\t".join(SELECTION_COLUMNS) + "\n"
 
 # --- Dataset snapshot (GCS) ---
 # To regenerate:
-#   from alp_data.datasets import Raincoast
-#   for s in Raincoast.info.split_paths: print(s, len(Raincoast(split=s)))
+#   from alp_data.datasets import RaincoastDrone
+#   for s in RaincoastDrone.info.split_paths: print(s, len(RaincoastDrone(split=s)))
 EXPECTED_LEN = {
     "all": 568,
     "train": 374,
@@ -73,8 +73,8 @@ EXPECTED_LEN = {
 
 # To regenerate:
 #   import hashlib
-#   from alp_data.datasets import Raincoast
-#   video = Raincoast(split="train", backend="pandas")[0]["video"]
+#   from alp_data.datasets import RaincoastDrone
+#   video = RaincoastDrone(split="train", backend="pandas")[0]["video"]
 #   print(hashlib.sha256(np.ascontiguousarray(video).tobytes()).hexdigest())
 EXPECTED_FIRST_ITEM_VIDEO_SHA256 = (
     "7a776fea06695938e45cb4a654f03c81cae2866df16322f00a5143e8a3c92d10"
@@ -82,8 +82,8 @@ EXPECTED_FIRST_ITEM_VIDEO_SHA256 = (
 
 # To regenerate:
 #   import hashlib, json
-#   from alp_data.datasets import Raincoast
-#   row = Raincoast(split="train", backend="pandas")._data[0]
+#   from alp_data.datasets import RaincoastDrone
+#   row = RaincoastDrone(split="train", backend="pandas")._data[0]
 #   print(hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest())
 EXPECTED_FIRST_ITEM_METADATA_SHA256 = (
     "f40d6233af6f9e3b5ab741108f5b19551991249b4aaebe8d47122a20cebc7cc1"
@@ -133,14 +133,14 @@ def local_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     str
         The name of the registered split.
     """
-    monkeypatch.setattr("alp_data.datasets.raincoast._ROOT", str(SAMPLE_VIDEO.parent))
+    monkeypatch.setattr("alp_data.datasets.raincoast_drone._ROOT", str(SAMPLE_VIDEO.parent))
     csv_path = tmp_path / "local.csv"
     _write_split(
         csv_path,
         [SAMPLE_VIDEO.name] * 3,
         [SELECTION_TABLE, SELECTION_TABLE, EMPTY_SELECTION_TABLE],
     )
-    monkeypatch.setitem(Raincoast.info.split_paths, LOCAL_SPLIT, str(csv_path))
+    monkeypatch.setitem(RaincoastDrone.info.split_paths, LOCAL_SPLIT, str(csv_path))
     return LOCAL_SPLIT
 
 
@@ -150,7 +150,7 @@ def local_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
 def test_default_clip_columns(local_split: str, backend: str) -> None:
     """Test if, without `frames_per_second`, the clip columns are loaded as stored."""
-    ds = Raincoast(split=local_split, backend=backend)
+    ds = RaincoastDrone(split=local_split, backend=backend)
     assert set(CSV_COLUMNS + CLIP_COLUMNS) <= set(ds.columns)
 
     row = ds._data[0]
@@ -175,7 +175,7 @@ def test_frames_per_second_sets_stride(
     n_frames: int,
 ) -> None:
     """Test if `frames_per_second` sets each row's stride and effective fps."""
-    ds = Raincoast(split=local_split, frames_per_second=frames_per_second, backend=backend)
+    ds = RaincoastDrone(split=local_split, frames_per_second=frames_per_second, backend=backend)
     row = ds._data[0]
     assert row["frame_stride"] == stride
     assert row["sampled_fps"] == fps
@@ -186,29 +186,29 @@ def test_frames_per_second_sets_stride(
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
 def test_invalid_table_raises(local_split: str, backend: str) -> None:
     """Test if loading a split whose table fails `validate_video_table` raises."""
-    csv_path = Raincoast.info.split_paths[local_split]
+    csv_path = RaincoastDrone.info.split_paths[local_split]
     df = pd.read_csv(csv_path)
     df.loc[1, "start_frame"] = 60
     df.to_csv(csv_path, index=False)
     with pytest.raises(ValueError, match="row 1: need 0 <= start_frame < end_frame"):
-        Raincoast(split=local_split, backend=backend)
+        RaincoastDrone(split=local_split, backend=backend)
 
 
 @pytest.mark.parametrize("frames_per_second", [0, -1.0, True, "10"])
 def test_invalid_frames_per_second(local_split: str, frames_per_second: object) -> None:
     with pytest.raises(ValueError, match="frames_per_second"):
-        Raincoast(split=local_split, frames_per_second=frames_per_second)
+        RaincoastDrone(split=local_split, frames_per_second=frames_per_second)
 
 
 def test_load_from_config_frames_per_second(local_split: str) -> None:
-    cfg = DatasetConfig(dataset_name="raincoast", split=local_split, frames_per_second=10)
-    ds, _ = Raincoast.from_config(cfg)
+    cfg = DatasetConfig(dataset_name="raincoast_drone", split=local_split, frames_per_second=10)
+    ds, _ = RaincoastDrone.from_config(cfg)
     assert ds._data[0]["frame_stride"] == 3
 
 
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
 def test_getitem(local_split: str, backend: str) -> None:
-    ds = Raincoast(split=local_split, backend=backend)
+    ds = RaincoastDrone(split=local_split, backend=backend)
     item = ds[0]
     assert isinstance(item["video"], np.ndarray)
     assert item["video"].shape == (60, 3, 48, 64)
@@ -220,7 +220,7 @@ def test_getitem(local_split: str, backend: str) -> None:
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
 def test_selection_table_parsing(local_split: str, backend: str) -> None:
     """Test if `selection_table` is parsed into a frame with `NA` as missing values."""
-    table = Raincoast(split=local_split, backend=backend)[0]["selection_table"]
+    table = RaincoastDrone(split=local_split, backend=backend)[0]["selection_table"]
     assert list(table.columns) == SELECTION_COLUMNS
     assert len(table) == 2
 
@@ -240,7 +240,7 @@ def test_selection_table_parsing(local_split: str, backend: str) -> None:
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
 def test_empty_selection_table(local_split: str, backend: str) -> None:
     """Test if a header-only selection table parses to an empty frame with all columns."""
-    table = Raincoast(split=local_split, backend=backend)[2]["selection_table"]
+    table = RaincoastDrone(split=local_split, backend=backend)[2]["selection_table"]
     assert table.empty
     assert list(table.columns) == SELECTION_COLUMNS
 
@@ -248,12 +248,12 @@ def test_empty_selection_table(local_split: str, backend: str) -> None:
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
 def test_missing_srt_path_is_null(local_split: str, backend: str) -> None:
     """Test if an empty `srt_path` is read as a missing value."""
-    row = Raincoast(split=local_split, backend=backend)._data[0]
+    row = RaincoastDrone(split=local_split, backend=backend)._data[0]
     assert row["srt_path"] is None or pd.isna(row["srt_path"])
 
 
 def test_length_and_iteration(local_split: str) -> None:
-    ds = Raincoast(split=local_split)
+    ds = RaincoastDrone(split=local_split)
     assert len(ds) == 3
     items = list(ds)
     assert len(items) == 3
@@ -261,7 +261,7 @@ def test_length_and_iteration(local_split: str) -> None:
 
 
 def test_index_error_handling(local_split: str) -> None:
-    ds = Raincoast(split=local_split)
+    ds = RaincoastDrone(split=local_split)
     with pytest.raises(IndexError):
         ds[len(ds)]
 
@@ -269,7 +269,7 @@ def test_index_error_handling(local_split: str) -> None:
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
 def test_edited_clip_columns_are_respected(local_split: str, backend: str) -> None:
     """Test if edited clip columns select the decoded frames, as transforms do."""
-    ds = Raincoast(split=local_split, backend=backend)
+    ds = RaincoastDrone(split=local_split, backend=backend)
     full = ds[0]["video"]
 
     ds._data = ds._data.add_column("start_frame", [10, 0, 50])
@@ -282,7 +282,7 @@ def test_edited_clip_columns_are_respected(local_split: str, backend: str) -> No
 
 
 def test_output_take_and_give(local_split: str) -> None:
-    ds = Raincoast(
+    ds = RaincoastDrone(
         split=local_split,
         output_take_and_give={"video": "frames", "selection_table": "annotations"},
     )
@@ -301,28 +301,28 @@ def test_data_root_handling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
     csv_path = tmp_path / "remote.csv"
     _write_split(csv_path, [relative])
-    monkeypatch.setitem(Raincoast.info.split_paths, LOCAL_SPLIT, str(csv_path))
+    monkeypatch.setitem(RaincoastDrone.info.split_paths, LOCAL_SPLIT, str(csv_path))
 
-    ds = Raincoast(split=LOCAL_SPLIT, data_root=str(mirror))
+    ds = RaincoastDrone(split=LOCAL_SPLIT, data_root=str(mirror))
     assert ds[0]["video"].shape == (60, 3, 48, 64)
 
 
 def test_invalid_split() -> None:
     with pytest.raises(LookupError, match="Invalid split"):
-        Raincoast(split="nonexistent")
+        RaincoastDrone(split="nonexistent")
 
 
 def test_load_from_config(local_split: str) -> None:
-    cfg = DatasetConfig(dataset_name="raincoast", split=local_split, backend="pandas")
-    ds, meta = Raincoast.from_config(cfg)
-    assert isinstance(ds, Raincoast)
+    cfg = DatasetConfig(dataset_name="raincoast_drone", split=local_split, backend="pandas")
+    ds, meta = RaincoastDrone.from_config(cfg)
+    assert isinstance(ds, RaincoastDrone)
     assert meta == {}
     assert len(ds) == 3
 
 
 def test_from_config_with_transformations(local_split: str) -> None:
-    """Test if a `RaincoastConfig` with transformations loads and labels samples."""
-    cfg = RaincoastConfig(
+    """Test if a `RaincoastDroneConfig` with transformations loads and labels samples."""
+    cfg = RaincoastDroneConfig(
         split=local_split,
         frames_per_second=10,
         transformations=[
@@ -333,9 +333,9 @@ def test_from_config_with_transformations(local_split: str) -> None:
             }
         ],
     )
-    ds, metadata = Raincoast.from_config(cfg)
+    ds, metadata = RaincoastDrone.from_config(cfg)
 
-    assert isinstance(ds, Raincoast)
+    assert isinstance(ds, RaincoastDrone)
     assert metadata
     assert "label" in ds.columns
 
@@ -346,14 +346,14 @@ def test_from_config_with_transformations(local_split: str) -> None:
 
 
 def test_load_from_config_streaming_unsupported(local_split: str) -> None:
-    cfg = DatasetConfig(dataset_name="raincoast", split=local_split, streaming=True)
+    cfg = DatasetConfig(dataset_name="raincoast_drone", split=local_split, streaming=True)
     with pytest.raises(ValueError, match="does not support streaming"):
-        Raincoast.from_config(cfg)
+        RaincoastDrone.from_config(cfg)
 
 
 def test_str_representation(local_split: str) -> None:
-    text = str(Raincoast(split=local_split))
-    assert "raincoast (v0.2.0)" in text
+    text = str(RaincoastDrone(split=local_split))
+    assert "raincoast_drone (v0.2.0)" in text
     assert "Rows: 3" in text
     assert "Sources: esp-raincoast" in text
 
@@ -365,32 +365,32 @@ MAX_DECODED_FRAMES = 30
 
 
 @pytest.fixture(scope="module")
-def ds_val() -> Raincoast:
-    return Raincoast(split="val", backend="polars")
+def ds_val() -> RaincoastDrone:
+    return RaincoastDrone(split="val", backend="polars")
 
 
 def test_info_property() -> None:
-    assert Raincoast.info.name == "raincoast"
-    assert Raincoast.info.version == "0.2.0"
-    assert set(EXPECTED_LEN) <= set(Raincoast.info.split_paths)
+    assert RaincoastDrone.info.name == "raincoast_drone"
+    assert RaincoastDrone.info.version == "0.2.0"
+    assert set(EXPECTED_LEN) <= set(RaincoastDrone.info.split_paths)
 
 
-@pytest.mark.parametrize("split", list(Raincoast.info.split_paths))
+@pytest.mark.parametrize("split", list(RaincoastDrone.info.split_paths))
 def test_available_splits_exist(split: str) -> None:
     """Test if every split's table exists at its path."""
-    assert exists(Raincoast.info.split_paths[split])
+    assert exists(RaincoastDrone.info.split_paths[split])
 
 
 @pytest.mark.parametrize("split", list(EXPECTED_LEN))
 def test_length(split: str) -> None:
-    assert len(Raincoast(split=split)) == EXPECTED_LEN[split]
+    assert len(RaincoastDrone(split=split)) == EXPECTED_LEN[split]
 
 
-def test_columns_property(ds_val: Raincoast) -> None:
+def test_columns_property(ds_val: RaincoastDrone) -> None:
     assert set(CSV_COLUMNS + CLIP_COLUMNS) <= set(ds_val.columns)
 
 
-def test_check_video(ds_val: Raincoast) -> None:
+def test_check_video(ds_val: RaincoastDrone) -> None:
     """Test if sampled clips decode to frames of the size given by `width` and `height`.
 
     Each clip's `end_frame` is capped at `MAX_DECODED_FRAMES` to keep decoding cheap.
@@ -409,7 +409,7 @@ def test_check_video(ds_val: Raincoast) -> None:
 
 def test_selection_tables_are_valid() -> None:
     """Test if every selection table parses and its times lie within its video."""
-    ds = Raincoast(split="all", backend="pandas")
+    ds = RaincoastDrone(split="all", backend="pandas")
     for row in ds._data:
         table = pd.read_csv(StringIO(row["selection_table"]), sep="\t")
         assert list(table.columns) == SELECTION_COLUMNS, row["video_path"]
@@ -423,18 +423,18 @@ def test_selection_tables_are_valid() -> None:
 
 def test_splits_are_disjoint() -> None:
     """Test if the train, val and test splits partition `all` by observation."""
-    obs = {s: set(Raincoast(split=s)._data.unwrap["obs_id"]) for s in ("train", "val", "test")}
+    obs = {s: set(RaincoastDrone(split=s)._data.unwrap["obs_id"]) for s in ("train", "val", "test")}
     assert not obs["train"] & obs["val"]
     assert not obs["train"] & obs["test"]
     assert not obs["val"] & obs["test"]
     assert obs["train"] | obs["val"] | obs["test"] == set(
-        Raincoast(split="all")._data.unwrap["obs_id"]
+        RaincoastDrone(split="all")._data.unwrap["obs_id"]
     )
 
 
 def test_load_from_config_gcs() -> None:
-    cfg = DatasetConfig(dataset_name="raincoast", split="val")
-    ds, _ = Raincoast.from_config(cfg)
+    cfg = DatasetConfig(dataset_name="raincoast_drone", split="val")
+    ds, _ = RaincoastDrone.from_config(cfg)
     assert len(ds) == EXPECTED_LEN["val"]
 
 
@@ -446,7 +446,7 @@ def test_reference_item_stability() -> None:
     Decoded bytes can depend on the FFmpeg build. If this fails for a legitimate
     reason, regenerate `EXPECTED_FIRST_ITEM_VIDEO_SHA256` (see top of file).
     """
-    ds = Raincoast(split="train", backend="pandas")
+    ds = RaincoastDrone(split="train", backend="pandas")
     item = ds[0]
 
     # Defensive checks, so a hash failure is easier to interpret
@@ -468,7 +468,7 @@ def test_reference_item_metadata_stability() -> None:
     columns' defaults. If this fails for a legitimate reason, regenerate
     `EXPECTED_FIRST_ITEM_METADATA_SHA256` (see top of file).
     """
-    ds = Raincoast(split="train", backend="pandas")
+    ds = RaincoastDrone(split="train", backend="pandas")
     row = ds._data[0]
 
     h = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()

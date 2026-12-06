@@ -1,4 +1,4 @@
-"""Build the Raincoast v0.2.0 split tables from the raw 2025 drone behaviour export.
+"""Build the Raincoast drone video v0.2.0 split tables from the raw 2025 drone behaviour export.
 
 This script organizes all behavior annotations for a video into a single selection table
 so that, in the new split tables, each video just gets one row, and all behaviors are summarized
@@ -29,9 +29,9 @@ Transformations
   as `"<start> | <stop>"`.
 
 Usage:
-    uv run python scripts/data_preprocessing_scripts/raincoast_by_video.py
+    uv run python scripts/data_preprocessing_scripts/raincoast_drone_by_video.py
     # check the output without uploading
-    uv run python scripts/data_preprocessing_scripts/raincoast_by_video.py --out-dir <dir>
+    uv run python scripts/data_preprocessing_scripts/raincoast_drone_by_video.py --out-dir <dir>
 """
 
 import argparse
