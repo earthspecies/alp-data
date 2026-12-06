@@ -134,7 +134,7 @@ class RaincoastDrone(VideoDatasetMixin, Dataset):
             "Raincoast Conservation Foundation data collected by Valeria Vergara and team. "
         ),
         sources=["esp-raincoast"],
-        license="CC BY-NC 4.0",
+        license="private",
     )
 
     def __init__(
