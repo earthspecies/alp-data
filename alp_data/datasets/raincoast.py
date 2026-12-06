@@ -69,8 +69,7 @@ class Raincoast(VideoDatasetMixin, Dataset):
         - ``video_path``: The video that is decoded. This is the low-resolution `.LRF` proxy
           (1280x680) of the original `.MOV`, or the `.MOV` itself for the 7 clips that have
           no `.LRF`.
-        - ``mov_video_path``: The original-resolution `.MOV`: 5120x2700 for 550 videos,
-          3840x2160 for 17 and 4096x2160 for 1.
+        - ``mov_video_path``: The original-resolution `.MOV`: up to 5120x2700.
 
     **Recording Metadata:**
         - ``obs_id``: Named after the first clip from the drone flight. An observation can
@@ -252,8 +251,8 @@ class Raincoast(VideoDatasetMixin, Dataset):
         -------
         dict[str, Any]
             The row with the decoded clip under `video`, a `uint8` `np.ndarray` of
-            shape `(num_frames, 3, height, width)`, and `selection_table` parsed into
-            a `pd.DataFrame`.
+            shape `(num_frames, 3, height, width)`. If the row's `selection_table`
+            is requested, it is parsed into a `pd.DataFrame`.
         """
         row["video"] = read_video_at_frames(
             self.data_root / row["video_path"],
@@ -262,7 +261,8 @@ class Raincoast(VideoDatasetMixin, Dataset):
             stride=int(row["frame_stride"]),
         )
 
-        row["selection_table"] = pd.read_csv(StringIO(row["selection_table"]), sep="\t")
+        if "selection_table" in row:
+            row["selection_table"] = pd.read_csv(StringIO(row["selection_table"]), sep="\t")
 
         if self.output_take_and_give:
             return {new: row[old] for old, new in self.output_take_and_give.items()}
