@@ -353,7 +353,7 @@ def test_load_from_config_streaming_unsupported(local_split: str) -> None:
 
 def test_str_representation(local_split: str) -> None:
     text = str(RaincoastDrone(split=local_split))
-    assert "raincoast_drone (v0.2.0)" in text
+    assert "raincoast_drone (v0.1.0)" in text
     assert "Rows: 3" in text
     assert "Sources: esp-raincoast" in text
 
@@ -371,7 +371,7 @@ def ds_val() -> RaincoastDrone:
 
 def test_info_property() -> None:
     assert RaincoastDrone.info.name == "raincoast_drone"
-    assert RaincoastDrone.info.version == "0.2.0"
+    assert RaincoastDrone.info.version == "0.1.0"
     assert set(EXPECTED_LEN) <= set(RaincoastDrone.info.split_paths)
 
 

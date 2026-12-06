@@ -12,7 +12,7 @@ from alp_data.transforms import validate_video_table
 
 # Paths in the split tables are relative to the bucket root
 _ROOT = "gs://esp-raincoast/"
-_ANNO_ROOT = "gs://esp-data-ingestion/raincoast/v0.2.0"
+_ANNO_ROOT = "gs://esp-data-ingestion/raincoast/v0.1.0"
 
 
 @register_config
@@ -128,7 +128,7 @@ class RaincoastDrone(VideoDatasetMixin, Dataset):
             "val": f"{_ANNO_ROOT}/metadata/val.csv",
             "test": f"{_ANNO_ROOT}/metadata/test.csv",
         },
-        version="0.2.0",
+        version="0.1.0",
         description=(
             "Drone camera recordings of killer whales off the coast of British Columbia. "
             "Raincoast Conservation Foundation data collected by Valeria Vergara and team. "

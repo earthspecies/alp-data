@@ -1,4 +1,4 @@
-"""Build the Raincoast drone video v0.2.0 split tables from the raw 2025 drone behaviour export.
+"""Build the Raincoast drone video v0.1.0 split tables from the raw 2025 drone behaviour export.
 
 This script organizes all behavior annotations for a video into a single selection table
 so that, in the new split tables, each video just gets one row, and all behaviors are summarized
@@ -49,7 +49,7 @@ from alp_data.io.video_utils import get_video_info
 
 RAW_CSV = "gs://esp-raincoast/2025/annotation/Drone_video/drone_behaviour_20260424.csv"
 SPLITS_CSV = "gs://esp-data-ingestion/raincoast/splits.csv"
-OUT_DIR = "gs://esp-data-ingestion/raincoast/v0.2.0/metadata"
+OUT_DIR = "gs://esp-data-ingestion/raincoast/v0.1.0/metadata"
 #: Paths in the output tables are relative to this.
 DATA_ROOT = "gs://esp-raincoast"
 VIDEO_PREFIX = "2025/raw/NRKW"
