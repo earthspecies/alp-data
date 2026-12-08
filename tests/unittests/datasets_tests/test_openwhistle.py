@@ -2,8 +2,11 @@
 
 Until the data is in the public bucket, run with
 `ALP_DATA_HOME=gs://esp-data-ingestion`. To recompute the `EXPECTED` values
-below, run this file as a script from the repo root with `PYTHONPATH=.` and
-paste what it prints.
+below after an intentional data change, run this file as a script from the
+repo root and paste what it prints::
+
+    ALP_DATA_HOME=gs://esp-data-ingestion PYTHONPATH=. \
+        uv run python tests/unittests/datasets_tests/test_openwhistle.py
 """
 
 import random
@@ -19,7 +22,17 @@ from alp_data.datasets import (
 )
 from alp_data.utils import create_hash
 
-DETECTION_CLASSES = ["SW_Neo", "SW_Luna", "SW_Nikita", "SW_Nana", "SW_Yosefa", "SW_Dana", "NSW_1"]
+DETECTION_WHISTLE_TYPES = [
+    "NSW_1",
+    "SW_Dana",
+    "SW_Luna",
+    "SW_Nana",
+    "SW_Neo",
+    "SW_Nikita",
+    "SW_Yosefa",
+]
+BALANCED_WHISTLE_TYPES = ["NSW_1", "SW_Luna", "SW_Nana", "SW_Neo", "SW_Nikita", "SW_Yosefa"]
+UNBALANCED_WHISTLE_TYPES = sorted(BALANCED_WHISTLE_TYPES + ["NSW_2", "NSW_3", "SW_Dana", "SW_Shy"])
 
 # (class, registered name, split used for the snapshot, expected columns, all splits)
 CASES = {
@@ -27,21 +40,21 @@ CASES = {
         OpenWhistleClassification,
         "openwhistle_classification",
         "balanced_train",
-        ["local_path", "label"],
+        ["audio_path", "whistle_type"],
         [f"{v}_{s}" for v in ("balanced", "unbalanced") for s in ("train", "validation", "test")],
     ),
     "detection": (
         OpenWhistleDetection,
         "openwhistle_detection",
         "train",
-        ["local_path", "binary_label", *DETECTION_CLASSES],
+        ["audio_path", "binary_label", "whistle_type"],
         ["train", "validation", "test"],
     ),
     "pretraining": (
         OpenWhistlePretraining,
         "openwhistle_pretraining",
         "validation",
-        ["local_path"],
+        ["audio_path"],
         ["train", "validation"],
     ),
 }
@@ -53,17 +66,17 @@ EXPECTED = {
     "classification": (
         2100,
         "bae47798c3a624016e52d88613b638331b6d1a40f5fad4e7af632d604f61a384",
-        "9eeae0e38d493ed3a29f40dd30f4a8ccf3ea40ba332d447fb7175c43ff336d52",
+        "1375aee0564650acdc107d228d94204d9bc6469952185d138096006c2c567a5b",
     ),
     "detection": (
         3920,
         "efb6eb7fd426e8f56dab6e23e05e3044163df717eaf01dca05a96ee8a98d254a",
-        "b45d9799cfe10e5dc1ce2e6fba9cfc828e0033de7b0fae022afa018c225d92ac",
+        "349999f58f5e60967690a878b5c108cbe37ce7c24aa27bd867d2920ce8b027c8",
     ),
     "pretraining": (
         3370,
         "0a9f9b3750ba93d77a0dec6f311d27edef051814706fc565451c761ad8879c1d",
-        "e3e2b04d2faccdf375862cd59781e8423ed6352c8966424e020495215adc6c06",
+        "4699877d02810c6f7f7ce46177335884e0e0c0ce1689e3a06cbcf9f595845eaf",
     ),
 }
 
@@ -99,6 +112,20 @@ def create_dataset_hashes(ds: Dataset) -> tuple[int, str, str]:
     return len(ds), first_audio_hash, annotations_hash
 
 
+@pytest.fixture(scope="module", params=list(CASES))
+def snapshot_ds(request: pytest.FixtureRequest) -> tuple[str, Dataset]:
+    """Load the snapshot split of each subset once, with the pandas backend.
+
+    Returns
+    -------
+    tuple[str, Dataset]
+        The subset name and the loaded dataset.
+    """
+    subset = request.param
+    cls, _, split, _, _ = CASES[subset]
+    return subset, cls(split=split, streaming=False, backend="pandas")
+
+
 @pytest.mark.parametrize("subset", CASES)
 def test_dataset_integrity(subset: str) -> None:
     """Test the dataset snapshot."""
@@ -109,13 +136,31 @@ def test_dataset_integrity(subset: str) -> None:
     assert create_dataset_hashes(ds) == EXPECTED[subset]
 
 
-@pytest.mark.parametrize("subset", CASES)
-def test_columns_and_splits(subset: str) -> None:
+def test_columns_and_splits(snapshot_ds: tuple[str, Dataset]) -> None:
     """Test the columns and available_splits properties."""
-    cls, _, split, columns, splits = CASES[subset]
-    ds = cls(split=split, streaming=False, backend="pandas")
+    subset, ds = snapshot_ds
+    _, _, _, columns, splits = CASES[subset]
     assert ds.columns == columns
     assert ds.available_splits == splits
+
+
+def test_schema(snapshot_ds: tuple[str, Dataset]) -> None:
+    """Test that every column is a string column with no missing values."""
+    _, ds = snapshot_ds
+    df = ds._data.unwrap
+    for col in ds.columns:
+        assert df[col].dtype == object, f"{col} should be str"
+        assert df[col].notna().all(), f"{col} has missing values"
+        assert (df[col] != "").all(), f"{col} has empty values"
+
+
+def test_str(snapshot_ds: tuple[str, Dataset]) -> None:
+    """Test the string representation."""
+    subset, ds = snapshot_ds
+    _, name, split, _, _ = CASES[subset]
+    text = str(ds)
+    for expected in (name, ds.info.version, split, ds.info.license, "Available splits"):
+        assert expected in text
 
 
 @pytest.mark.parametrize(
@@ -126,6 +171,15 @@ def test_split_lengths(subset: str, split: str) -> None:
     """Test the length of every labelled split."""
     ds = CASES[subset][0](split=split, streaming=False, backend="pandas")
     assert len(ds) == EXPECTED_SPLIT_LENGTHS[subset][split]
+
+
+@pytest.mark.parametrize("subset", CASES)
+def test_len_streaming_raises(subset: str) -> None:
+    """Test that len() raises NotImplementedError in streaming mode."""
+    cls, _, split, _, _ = CASES[subset]
+    ds = cls(split=split, streaming=True, backend="polars")
+    with pytest.raises(NotImplementedError):
+        len(ds)
 
 
 @pytest.mark.parametrize("subset", CASES)
@@ -149,13 +203,30 @@ def test_transforms_in_from_config() -> None:
             "streaming": False,
             "backend": "pandas",
             "transformations": [
-                {"type": "label_from_feature", "feature": "label", "output_feature": "target"}
+                {
+                    "type": "label_from_feature",
+                    "feature": "whistle_type",
+                    "output_feature": "target",
+                }
             ],
         }
     )
     ds, metadata = OpenWhistleClassification.from_config(config)
     assert "label_from_feature" in metadata
     assert "target" in ds.columns
+
+
+def test_output_take_and_give() -> None:
+    """Test that output_take_and_give selects and renames the output keys."""
+    ds = OpenWhistleClassification(
+        split="balanced_validation",
+        output_take_and_give={"audio": "x", "whistle_type": "y"},
+        streaming=False,
+        backend="pandas",
+    )
+    item = ds[0]
+    assert set(item) == {"x", "y"}
+    assert item["y"] in BALANCED_WHISTLE_TYPES
 
 
 @pytest.mark.parametrize("subset", CASES)
@@ -174,17 +245,61 @@ def test_streaming_iter(subset: str) -> None:
         sample = next(iter(ds))
         assert sample["sample_rate"] == expected
         assert sample["audio"].ndim == 1
+        assert sample["audio"].dtype == np.float32
         for col in columns:
             assert col in sample
 
 
+@pytest.mark.parametrize("subset", ["classification", "detection"])
+def test_backends_agree(subset: str) -> None:
+    """Test that the pandas and polars backends return the same first item."""
+    cls, _, split, columns, _ = CASES[subset]
+    items = [
+        cls(split=split, streaming=False, backend=backend)[0] for backend in ("pandas", "polars")
+    ]
+    for col in columns:
+        assert items[0][col] == items[1][col]
+    assert np.array_equal(items[0]["audio"], items[1]["audio"])
+
+
+def test_get_available_labels_classification() -> None:
+    """Test get_available_labels for both classification versions."""
+    balanced = OpenWhistleClassification(split="balanced_train", streaming=False, backend="pandas")
+    unbalanced = OpenWhistleClassification(
+        split="unbalanced_train", streaming=False, backend="pandas"
+    )
+    assert balanced.annotation_columns == ["whistle_type"]
+    assert balanced.get_available_labels() == BALANCED_WHISTLE_TYPES
+    assert balanced.get_available_labels("whistle_type") == BALANCED_WHISTLE_TYPES
+    assert unbalanced.get_available_labels() == UNBALANCED_WHISTLE_TYPES
+    with pytest.raises(ValueError):
+        balanced.get_available_labels("audio_path")
+
+
+def test_get_available_labels_detection() -> None:
+    """Test get_available_labels for both detection label columns."""
+    ds = OpenWhistleDetection(split="validation", streaming=False, backend="pandas")
+    assert ds.annotation_columns == ["whistle_type", "binary_label"]
+    assert ds.get_available_labels() == sorted([*DETECTION_WHISTLE_TYPES, "noise"])
+    assert ds.get_available_labels("binary_label") == ["noise", "whistle"]
+
+
+def test_pretraining_has_no_labels() -> None:
+    """Test that the unlabelled subset exposes no label API."""
+    assert not hasattr(OpenWhistlePretraining, "annotation_columns")
+    assert not hasattr(OpenWhistlePretraining, "get_available_labels")
+
+
 def test_detection_labels_consistent() -> None:
-    """Test that binary_label agrees with the per-class columns."""
+    """Test that binary_label agrees with whistle_type and classes are balanced."""
     ds = OpenWhistleDetection(split="validation", streaming=False, backend="pandas")
     df = ds._data.unwrap
-    has_whistle = df[DETECTION_CLASSES].sum(axis=1) > 0
     assert set(df["binary_label"]) == {"whistle", "noise"}
-    assert ((df["binary_label"] == "whistle") == has_whistle).all()
+    assert ((df["binary_label"] == "noise") == (df["whistle_type"] == "noise")).all()
+    counts = df["whistle_type"].value_counts()
+    assert counts["noise"] == len(df) // 2
+    per_type = len(df) // 2 // len(DETECTION_WHISTLE_TYPES)
+    assert all(counts[t] == per_type for t in DETECTION_WHISTLE_TYPES)
 
 
 def test_classification_splits_disjoint() -> None:
@@ -194,7 +309,7 @@ def test_classification_splits_disjoint() -> None:
             set(
                 OpenWhistleClassification(
                     split=f"{version}_{split}", streaming=False, backend="pandas"
-                )._data.unwrap["local_path"]
+                )._data.unwrap["audio_path"]
             )
             for split in ("train", "validation", "test")
         ]
@@ -203,7 +318,7 @@ def test_classification_splits_disjoint() -> None:
 
 @pytest.mark.parametrize("subset", ["classification", "detection"])
 def test_random_samples(subset: str) -> None:
-    """Test random samples from the dataset."""
+    """Test random samples from the dataset via __getitem__."""
     cls, _, split, _, _ = CASES[subset]
     ds = cls(split=split, streaming=False, backend="pandas")
     rng = random.Random(40)

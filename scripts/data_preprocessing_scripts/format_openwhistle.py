@@ -2,8 +2,9 @@
 
 The three source repos store audio bytes inside parquet files. This script
 writes every clip out as an audio file, byte-for-byte as stored (no decoding or
-re-encoding), and one CSV per split holding the relative audio path and the
-labels. Everything else (F0 tracks, spectrogram images, timing metadata, the
+re-encoding), and one CSV per split holding the relative audio path
+(``audio_path``) and the labels, following ``docs/dataset-conventions.md``.
+Everything else (F0 tracks, spectrogram images, timing metadata, the
 ``*-review-sample`` configs) is left out.
 
 Output layout under ``--out``::
@@ -15,10 +16,10 @@ Output layout under ``--out``::
     pretraining/{train,validation}.csv
     pretraining/audio/pretraining_<split>_<index>.wav
 
-Usage::
+Usage (``pandas`` is already a dependency of alp-data; ``datasets`` is not)::
 
-    pip install datasets pandas
-    python format_openwhistle.py --subset detection --out ~/openwhistle/v0.1.0
+    uv run --with datasets python format_openwhistle.py --subset detection \
+        --out ~/openwhistle/v0.1.0
     gsutil -m rsync -r ~/openwhistle/v0.1.0 gs://esp-data-ingestion/openwhistle/v0.1.0
 
 Source: https://huggingface.co/collections/dolphinteam/neurips26-openwhistle
@@ -134,8 +135,8 @@ def write_csv(rows: list[dict[str, Any]], out_fp: Path) -> None:
         If two rows of the split point at the same audio file.
     """
     df = pd.DataFrame(rows)
-    if df["local_path"].duplicated().any():
-        dupes = df.loc[df["local_path"].duplicated(), "local_path"].head(5).tolist()
+    if df["audio_path"].duplicated().any():
+        dupes = df.loc[df["audio_path"].duplicated(), "audio_path"].head(5).tolist()
         raise ValueError(f"{out_fp.name}: duplicate audio paths within a split, e.g. {dupes}")
     df.to_csv(out_fp, index=False)
     print(f"  wrote {out_fp.name}: {len(df)} rows")
@@ -150,10 +151,16 @@ def format_detection(out_dir: Path) -> None:
     out_dir : Path
         Output directory for this subset.
 
+    Each window is labelled with `binary_label` (`whistle` or `noise`) and
+    `whistle_type`: the single whistle type present, or `noise` for background
+    windows. The source stores the type as a multi-hot vector, but no window
+    holds more than one type, so it is written as one column.
+
     Raises
     ------
     ValueError
-        If a label vector does not have one entry per class in `DETECTION_CLASSES`.
+        If a label vector does not have one entry per class in `DETECTION_CLASSES`,
+        or if a window has more than one whistle type set.
     """
     audio_dir = out_dir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -164,12 +171,16 @@ def format_detection(out_dir: Path) -> None:
         ):
             if len(row["label"]) != len(DETECTION_CLASSES):
                 raise ValueError(f"{row['name']}: label vector has {len(row['label'])} entries")
-            item = {
-                "local_path": write_audio(row["audio"], audio_dir, Path(row["name"]).stem),
-                "binary_label": row["binary_label"],
-            }
-            item.update(dict(zip(DETECTION_CLASSES, map(int, row["label"]), strict=True)))
-            rows.append(item)
+            present = [c for c, v in zip(DETECTION_CLASSES, row["label"], strict=True) if v]
+            if len(present) > 1:
+                raise ValueError(f"{row['name']}: more than one whistle type set: {present}")
+            rows.append(
+                {
+                    "audio_path": write_audio(row["audio"], audio_dir, Path(row["name"]).stem),
+                    "binary_label": row["binary_label"],
+                    "whistle_type": present[0] if present else "noise",
+                }
+            )
         write_csv(rows, out_dir / f"{split}.csv")
 
 
@@ -206,8 +217,8 @@ def format_classification(out_dir: Path) -> None:
                 session_split.setdefault(row["name"], set()).add(split)
                 rows.append(
                     {
-                        "local_path": write_audio(row["audio"], audio_dir, row["whistle_name"]),
-                        "label": row["label"],
+                        "audio_path": write_audio(row["audio"], audio_dir, row["whistle_name"]),
+                        "whistle_type": row["label"],
                     }
                 )
             write_csv(rows, out_dir / f"{config}_{split}.csv")
@@ -235,7 +246,7 @@ def format_pretraining(out_dir: Path) -> None:
         rows = []
         for i, row in enumerate(iter_rows(REPOS["pretraining"], "default", split, ["audio"])):
             stem = f"pretraining_{split}_{i:06d}"
-            rows.append({"local_path": write_audio(row["audio"], audio_dir, stem)})
+            rows.append({"audio_path": write_audio(row["audio"], audio_dir, stem)})
             if (i + 1) % 2000 == 0:
                 print(f"  {split}: {i + 1} clips")
         write_csv(rows, out_dir / f"{split}.csv")

@@ -20,10 +20,11 @@ _SPLITS = ("train", "validation", "test")
 class _OpenWhistleBase(Dataset):
     """Shared loading logic for the OpenWhistle subsets.
 
-    Each subset is a set of CSV manifests with a `local_path` column holding the
-    audio path relative to the manifest, plus the subset's label columns. Audio
+    Each subset is a set of split CSVs with an `audio_path` column holding the
+    audio path relative to `data_root`, plus the subset's label columns. Audio
     is 16-bit mono WAV: 44.1 kHz for classification, 96 kHz for detection and
-    pretraining.
+    pretraining. There is no pre-resampled audio; a `sample_rate` other than
+    the native rate is resampled on the fly with `librosa` (`kaiser_best`).
     """
 
     def __init__(
@@ -40,7 +41,7 @@ class _OpenWhistleBase(Dataset):
         Parameters
         ----------
         split : str
-            The split to load. One of info.split_paths keys.
+            The split to load. One of `info.split_paths` keys.
         output_take_and_give : dict[str, str]
             A dictionary mapping the original column names to the new column names.
             It acts as a filter as well.
@@ -152,7 +153,23 @@ class _OpenWhistleBase(Dataset):
         return len(self._data)
 
     def _process(self, row: dict[str, Any]) -> dict[str, Any]:
-        audio, sample_rate = read_audio(anypath(self.data_root) / row["local_path"])
+        """Turn one row into an output item.
+
+        Reads the audio at `audio_path`, converts it to mono `float32`, resamples
+        it to `self.sample_rate` when that differs from the native rate, and
+        applies `output_take_and_give`.
+
+        Parameters
+        ----------
+        row : dict[str, Any]
+            One row of the split.
+
+        Returns
+        -------
+        dict[str, Any]
+            The row plus `audio` (1-D `np.float32`) and `sample_rate` (`int`).
+        """
+        audio, sample_rate = read_audio(anypath(self.data_root) / row["audio_path"])
         audio = audio_stereo_to_mono(audio.astype(np.float32), mono_method="average")
 
         if self.sample_rate is not None and sample_rate != self.sample_rate:
@@ -216,45 +233,116 @@ class _OpenWhistleBase(Dataset):
         )
 
 
+class _OpenWhistleLabelled(_OpenWhistleBase):
+    """OpenWhistle subsets with row-level labels.
+
+    Subclasses set `annotation_columns` to their label columns.
+    """
+
+    annotation_columns: list[str] = []
+
+    def get_available_labels(self, anno_column: str | None = None) -> list[str]:
+        """Return the sorted unique labels of a label column across the split.
+
+        Parameters
+        ----------
+        anno_column : str, optional
+            Which of `annotation_columns` to collect labels from. Defaults to
+            the first entry of `annotation_columns`.
+
+        Returns
+        -------
+        list[str]
+            Sorted unique values of `anno_column`. Values separated by `;`
+            count as separate labels.
+
+        Raises
+        ------
+        ValueError
+            If `anno_column` is not one of `annotation_columns`.
+        """
+        if anno_column is None:
+            anno_column = self.annotation_columns[0]
+        if anno_column not in self.annotation_columns:
+            raise ValueError(
+                f"Unknown label column '{anno_column}'. Expected one of {self.annotation_columns}"
+            )
+        labels: set[str] = set()
+        for row in self._data:
+            labels.update(str(row[anno_column]).split(";"))
+        return sorted(labels)
+
+
 @register_dataset
-class OpenWhistleClassification(_OpenWhistleBase):
-    """OpenWhistle whistle classification clips.
+class OpenWhistleClassification(_OpenWhistleLabelled):
+    """OpenWhistle: short bottlenose dolphin whistle clips labelled with one of ten whistle types.
 
     Description
     -----------
-    Short clips (0.04 to 2.21 s, 44.1 kHz) of bottlenose dolphin (Tursiops
-    truncatus) whistles, each labelled with one of ten whistle classes:
-    `SW_Dana`, `SW_Luna`, `SW_Nana`, `SW_Neo`, `SW_Nikita`, `SW_Shy`,
-    `SW_Yosefa`, `NSW_1`, `NSW_2` and `NSW_3`.
+    Clips of single bottlenose dolphin (Tursiops truncatus) whistles cut from
+    hydrophone recordings of a group of named individuals, from the OpenWhistle
+    benchmark (Mustun, Semenzin et al. 2026). Each clip is one whistle, 0.04 to
+    2.21 s long, stored as 16-bit mono WAV at 44.1 kHz, exactly as released on
+    Hugging Face (no re-encoding). Two versions are provided, each with its own
+    train, validation and test splits:
 
-    Two versions are provided, each with train, validation and test splits:
+    - `balanced`: 3,000 clips, six whistle types with 500 clips each.
+    - `unbalanced`: 8,354 clips, all ten whistle types at their natural
+      frequencies (from 2,054 `SW_Luna` down to 19 `NSW_2` clips in train).
 
-    - `balanced`: 3,000 clips, six classes (`NSW_1`, `SW_Luna`, `SW_Nana`,
-      `SW_Neo`, `SW_Nikita`, `SW_Yosefa`) with 500 clips each.
-    - `unbalanced`: 8,354 clips, all ten classes at their natural frequencies
-      (from 2,054 `SW_Luna` down to 19 `NSW_2` clips in train).
+    Available Metadata Fields
+    -------------------------
+    **Audio File Paths:**
+        - `audio_path`: Original audio relative to `data_root` (44.1 kHz WAV)
 
-    Warning
+    **Labels:**
+        - `whistle_type`: The whistle type of the clip (see Labels)
+
+    Labels
+    ------
+    `whistle_type` holds one of ten classes. `SW_<name>` (`SW_Dana`, `SW_Luna`,
+    `SW_Nana`, `SW_Neo`, `SW_Nikita`, `SW_Shy`, `SW_Yosefa`) is the signature
+    whistle of a named individual; `NSW_1`, `NSW_2` and `NSW_3` are
+    non-signature whistle types. Labels are the source's class names, unchanged.
+    The `balanced` version only has `NSW_1`, `SW_Luna`, `SW_Nana`, `SW_Neo`,
+    `SW_Nikita` and `SW_Yosefa`. There are no `Unknown` labels.
+    `annotation_columns` is `["whistle_type"]`; `get_available_labels()` lists
+    the classes present in the loaded split.
+
+    Available Splits
+    ----------------
+    Splits are the official source splits, `<version>_<split>`:
+
+    - `balanced_train` (2,100), `balanced_validation` (450), `balanced_test` (450)
+    - `unbalanced_train` (5,848), `unbalanced_validation` (1,253),
+      `unbalanced_test` (1,253)
+
+    Remarks
     -------
     The two versions are meant to be used separately. `balanced` is a subset of
     `unbalanced`, and the two were split independently: 303 of the 450
     `balanced_test` clips are in `unbalanced_train`. Do not train on a split of
-    one version and evaluate on a split of the other.
+    one version and evaluate on a split of the other. Within a version, no clip
+    appears in more than one split.
 
-    Columns
-    -------
-    `local_path` (audio path relative to the manifest) and `label` (class name).
+    There is no pre-resampled audio. The default `sample_rate` is `None`
+    (native 44.1 kHz); any other rate is resampled on the fly.
 
     References
     ----------
-    Mustun, Semenzin et al. 2026. OpenWhistle: A Large-Scale Longitudinal
-    Dataset and Benchmark of Bottlenose Dolphin Vocalizations.
-    [arXiv](https://arxiv.org/abs/2609.34839)
+    - Mustun, Semenzin et al. 2026. OpenWhistle: A Large-Scale Longitudinal
+      Dataset and Benchmark of Bottlenose Dolphin Vocalizations.
+      [arXiv](https://arxiv.org/abs/2609.34839)
+    - [Hugging Face collection](https://huggingface.co/collections/dolphinteam/neurips26-openwhistle)
 
     Examples
     --------
     >>> from alp_data.datasets import OpenWhistleClassification
-    >>> dataset = OpenWhistleClassification(split="balanced_train", sample_rate=None)
+    >>> dataset = OpenWhistleClassification(split="balanced_train")
+    >>> dataset.get_available_labels()
+    ['NSW_1', 'SW_Luna', 'SW_Nana', 'SW_Neo', 'SW_Nikita', 'SW_Yosefa']
+    >>> item = dataset[0]  # keys: audio_path, whistle_type, audio, sample_rate
+    >>> dataset = OpenWhistleClassification(split="unbalanced_train", sample_rate=16000)
     """
 
     info = DatasetInfo(
@@ -266,10 +354,16 @@ class OpenWhistleClassification(_OpenWhistleBase):
             for split in _SPLITS
         },
         version="0.1.0",
-        description="OpenWhistle bottlenose dolphin whistle classification clips",
+        description=(
+            "8,354 bottlenose dolphin whistle clips (0.04 to 2.21 s, 44.1 kHz) labelled "
+            "with one of ten whistle types, in a balanced (3,000 clips, six types) and an "
+            "unbalanced version, each with train/validation/test splits. "
+            "From the OpenWhistle benchmark (Mustun, Semenzin et al. 2026)."
+        ),
         sources=_SOURCES,
         license="CC-BY-4.0",
     )
+    annotation_columns = ["whistle_type"]
 
     def __init__(
         self,
@@ -292,7 +386,7 @@ class OpenWhistleClassification(_OpenWhistleBase):
             It acts as a filter as well.
         sample_rate : int
             The sample rate to which audio files should be resampled. If None,
-            audio is returned at its native rate.
+            audio is returned at its native rate (44.1 kHz).
         data_root : str | AnyPathT, optional
             The root directory for the dataset. If None, the default is the
             parent directory of the split path.
@@ -312,35 +406,68 @@ class OpenWhistleClassification(_OpenWhistleBase):
 
 
 @register_dataset
-class OpenWhistleDetection(_OpenWhistleBase):
-    """OpenWhistle whistle detection windows.
+class OpenWhistleDetection(_OpenWhistleLabelled):
+    """OpenWhistle: 0.5 s windows of dolphin recordings labelled whistle/noise and by whistle type.
 
     Description
     -----------
-    5,600 fixed-length 0.5 s windows (96 kHz) of bottlenose dolphin (Tursiops
-    truncatus) recordings, labelled with the whistle types present. Half are
-    background windows with no whistle; the other half hold 400 windows for each
-    of seven whistle types. Splits are train (3,920), validation (840) and test
-    (840).
+    5,600 fixed-length 0.5 s windows cut from bottlenose dolphin (Tursiops
+    truncatus) hydrophone recordings, from the OpenWhistle benchmark (Mustun,
+    Semenzin et al. 2026), for training whistle detectors. Half the windows
+    (2,800) are background with no whistle; the other half hold 400 windows for
+    each of seven whistle types. Audio is 16-bit mono WAV at 96 kHz, exactly as
+    released on Hugging Face (no re-encoding).
 
-    Columns
+    Despite its name, this is a window-level classification dataset, not a
+    detection dataset with selection tables: each row is one window with
+    whole-window labels, and there are no event times.
+
+    Available Metadata Fields
+    -------------------------
+    **Audio File Paths:**
+        - `audio_path`: Original audio relative to `data_root` (96 kHz WAV, 0.5 s)
+
+    **Labels:**
+        - `binary_label`: `whistle` or `noise`
+        - `whistle_type`: The whistle type in the window, or `noise` (see Labels)
+
+    Labels
+    ------
+    `binary_label` is `whistle` for windows holding a whistle and `noise` for
+    background windows. `whistle_type` is one of `SW_Dana`, `SW_Luna`,
+    `SW_Nana`, `SW_Neo`, `SW_Nikita`, `SW_Yosefa` (signature whistles of named
+    individuals) or `NSW_1` (a non-signature whistle type), and `noise` for
+    background windows, so `binary_label == "noise"` exactly when
+    `whistle_type == "noise"`. The source releases the type as a multi-hot
+    vector over the seven types; no window has more than one type set, so it
+    is stored as a single column here. There are no `Unknown` labels.
+    `annotation_columns` is `["whistle_type", "binary_label"]`.
+
+    Available Splits
+    ----------------
+    The official source splits, each with the same class balance:
+
+    - `train` (3,920), `validation` (840), `test` (840)
+
+    Remarks
     -------
-    - `local_path`: audio path relative to the manifest.
-    - `binary_label`: `whistle` or `noise`.
-    - `SW_Neo`, `SW_Luna`, `SW_Nikita`, `SW_Nana`, `SW_Yosefa`, `SW_Dana`,
-      `NSW_1`: 1 if that whistle type is present in the window, else 0. All
-      seven are 0 for `noise` windows.
+    There is no pre-resampled audio. The default `sample_rate` is `None`
+    (native 96 kHz); any other rate is resampled on the fly.
 
     References
     ----------
-    Mustun, Semenzin et al. 2026. OpenWhistle: A Large-Scale Longitudinal
-    Dataset and Benchmark of Bottlenose Dolphin Vocalizations.
-    [arXiv](https://arxiv.org/abs/2609.34839)
+    - Mustun, Semenzin et al. 2026. OpenWhistle: A Large-Scale Longitudinal
+      Dataset and Benchmark of Bottlenose Dolphin Vocalizations.
+      [arXiv](https://arxiv.org/abs/2609.34839)
+    - [Hugging Face collection](https://huggingface.co/collections/dolphinteam/neurips26-openwhistle)
 
     Examples
     --------
     >>> from alp_data.datasets import OpenWhistleDetection
-    >>> dataset = OpenWhistleDetection(split="train", sample_rate=None)
+    >>> dataset = OpenWhistleDetection(split="train")
+    >>> dataset.get_available_labels("binary_label")
+    ['noise', 'whistle']
+    >>> dataset = OpenWhistleDetection(split="validation", sample_rate=16000, streaming=True)
     """
 
     info = DatasetInfo(
@@ -348,32 +475,56 @@ class OpenWhistleDetection(_OpenWhistleBase):
         owner="chiara",
         split_paths={split: f"{_ROOT}/detection/{split}.csv" for split in _SPLITS},
         version="0.1.0",
-        description="OpenWhistle bottlenose dolphin whistle detection windows",
+        description=(
+            "5,600 fixed 0.5 s windows (96 kHz) of bottlenose dolphin recordings, half "
+            "background and half whistles (400 per whistle type, seven types), labelled "
+            "whistle/noise and by whistle type, with train/validation/test splits. "
+            "From the OpenWhistle benchmark (Mustun, Semenzin et al. 2026)."
+        ),
         sources=_SOURCES,
         license="CC-BY-4.0",
     )
+    annotation_columns = ["whistle_type", "binary_label"]
 
 
 @register_dataset
 class OpenWhistlePretraining(_OpenWhistleBase):
-    """OpenWhistle unlabelled pretraining audio.
+    """OpenWhistle: 114 hours of unlabelled bottlenose dolphin hydrophone audio for pretraining.
 
     Description
     -----------
-    31,780 unlabelled segments (5.2 to 136 s, 96 kHz mono, 114 hours) of
-    bottlenose dolphin (Tursiops truncatus) hydrophone recordings from 2019 to
-    2024, for self-supervised pretraining. Splits are train (28,410 segments,
-    102 h) and validation (3,370 segments, 12 h).
+    31,780 unlabelled segments (5.2 to 136 s each, 114 hours in total) of
+    bottlenose dolphin (Tursiops truncatus) hydrophone recordings made from
+    2019 to 2024, from the OpenWhistle benchmark (Mustun, Semenzin et al.
+    2026), for self-supervised pretraining. Audio is 16-bit mono WAV at
+    96 kHz, exactly as released on Hugging Face (no re-encoding).
 
-    Columns
+    Available Metadata Fields
+    -------------------------
+    **Audio File Paths:**
+        - `audio_path`: Original audio relative to `data_root` (96 kHz WAV)
+
+    There are no labels and no other metadata.
+
+    Available Splits
+    ----------------
+    The official source splits:
+
+    - `train`: 28,410 segments (102 h)
+    - `validation`: 3,370 segments (12 h)
+
+    Remarks
     -------
-    `local_path` (audio path relative to the manifest). There are no labels.
+    There is no pre-resampled audio and no windowed reads; each segment is
+    read whole. The default `sample_rate` is `None` (native 96 kHz); any other
+    rate is resampled on the fly, which is slow for the longest segments.
 
     References
     ----------
-    Mustun, Semenzin et al. 2026. OpenWhistle: A Large-Scale Longitudinal
-    Dataset and Benchmark of Bottlenose Dolphin Vocalizations.
-    [arXiv](https://arxiv.org/abs/2609.34839)
+    - Mustun, Semenzin et al. 2026. OpenWhistle: A Large-Scale Longitudinal
+      Dataset and Benchmark of Bottlenose Dolphin Vocalizations.
+      [arXiv](https://arxiv.org/abs/2609.34839)
+    - [Hugging Face collection](https://huggingface.co/collections/dolphinteam/neurips26-openwhistle)
 
     Examples
     --------
@@ -388,7 +539,12 @@ class OpenWhistlePretraining(_OpenWhistleBase):
             split: f"{_ROOT}/pretraining/{split}.csv" for split in ("train", "validation")
         },
         version="0.1.0",
-        description="OpenWhistle unlabelled bottlenose dolphin audio for pretraining",
+        description=(
+            "31,780 unlabelled segments (5.2 to 136 s, 96 kHz, 114 h) of bottlenose dolphin "
+            "hydrophone recordings from 2019 to 2024, with train/validation splits, for "
+            "self-supervised pretraining. From the OpenWhistle benchmark "
+            "(Mustun, Semenzin et al. 2026)."
+        ),
         sources=_SOURCES,
         license="CC-BY-4.0",
     )
