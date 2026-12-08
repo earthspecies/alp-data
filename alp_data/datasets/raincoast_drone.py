@@ -56,20 +56,17 @@ class RaincoastDrone(VideoDatasetMixin, Dataset):
 
     Description
     -----------
-    Drone footage of northern resident killer whales (NRKW) off British Columbia from the
-    2025 field season, annotated with group and individual behaviors. Each row maps to
-    one video with behavior annotations in the `selection_table` column. The selection table
-    is formatted as one row per behavior state or point event, timed in seconds from the start
-    of the video.
+    Drone footage of orcas annotated with group and individual behaviors. Each row maps to
+    one video with behavior annotations in the `selection_table` column.
 
     Available Metadata Fields
     -------------------------
 
     **Video File Paths** (relative to `gs://esp-raincoast/`):
         - ``video_path``: The video that is decoded. This is the low-resolution `.LRF` proxy
-          (1280x680) of the original `.MOV`, or the `.MOV` itself for the 7 clips that have
+          of the original `.MOV`, or the `.MOV` itself for the 7 clips that have
           no `.LRF`.
-        - ``mov_video_path``: The original-resolution `.MOV`: up to 5120x2700.
+        - ``mov_video_path``: The original-resolution `.MOV`.
 
     **Recording Metadata:**
         - ``obs_id``: Named after the first clip from the drone flight. An observation can
@@ -82,20 +79,11 @@ class RaincoastDrone(VideoDatasetMixin, Dataset):
 
     **Selection Table**
     The clip's annotations are stored in the ``selection_table`` column as tab-separated
-    text, and returned as a `pd.DataFrame` in `_process`. It has the columns:
+    text, and returned as a `pd.DataFrame` in `_process`. It includes the columns, among others:
         - ``start_time``, ``end_time``: Seconds from the start of the video.
         - ``type``: ``state`` (a span) or ``point`` (an instant, ``start_time == end_time``).
         - ``subject``: Whale ID number, ``unknown_ID``, or ``group``.
         - ``behavior``: Behavior label.
-        - ``other_individual``: Second whale's ID, if the behavior involves two whales.
-        - ``separation_seen``, ``reunion_seen``: ``yes`` / ``no``, used with
-          ``mc_separation``, ``group_split`` and ``calf_alone``.
-        - ``nursing_successful``: ``success``, ``tentative`` or ``none``, for ``nursing``.
-        - ``sharer_or_recipient``: ``sharer`` or ``recipient``, for ``prey_sharing``.
-        - ``orientation``: ``side`` or ``belly_up``, for ``rolling``.
-        - ``behavioral_category``: ``Group``, ``indiv``, ``indiv_social``,
-          ``indiv_mouvement``, ``indiv_prey``, or ``0Synch`` for ``synch_timestamp``
-          points used to sync clocks.
         - ``comment``: Annotator notes. If the start and stop rows of a state carry
           different notes, they are joined as ``"<start> | <stop>"``.
 
@@ -121,7 +109,7 @@ class RaincoastDrone(VideoDatasetMixin, Dataset):
 
     info = DatasetInfo(
         name="raincoast_drone",
-        owner="kai",
+        owner="kai; maddie",
         split_paths={
             "all": f"{_ANNO_ROOT}/metadata/all.csv",
             "train": f"{_ANNO_ROOT}/metadata/train.csv",
