@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import random
 import shutil
 from io import StringIO
@@ -83,11 +84,35 @@ EXPECTED_FIRST_ITEM_VIDEO_SHA256 = (
 # To regenerate:
 #   import hashlib, json
 #   from alp_data.datasets import RaincoastDrone
-#   rows = list(RaincoastDrone(split="train", backend="pandas")._data)
+#   rows = [_normalize_row(r) for r in RaincoastDrone(split="train", backend="pandas")._data]
 #   print(hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest())
 EXPECTED_TRAIN_METADATA_SHA256 = (
-    "ab19b99be4b4f88ea2ca6d6284235e5f93b39413b61fc8dbec7e6fd7b2a3832a"
+    "45ac56dad66042fd1ad462fd7999674cb110340faa38867167682a889c191363"
 )
+# Floats are rounded before hashing, because CSV float parsing can differ in the last
+# bit across pandas versions and builds
+METADATA_FLOAT_DECIMALS = 9
+
+
+def _normalize_row(row: dict) -> dict:
+    """Round a row's floats to `METADATA_FLOAT_DECIMALS` and map NaN to `None`.
+
+    Parameters
+    ----------
+    row : dict
+        A row of the split table.
+
+    Returns
+    -------
+    dict
+        The row with normalized float values.
+    """
+    return {
+        k: (None if math.isnan(v) else round(v, METADATA_FLOAT_DECIMALS))
+        if isinstance(v, float)
+        else v
+        for k, v in row.items()
+    }
 
 
 def _write_split(
@@ -465,11 +490,13 @@ def test_metadata_table_stability() -> None:
 
     We hash every row of the split table, in order, as sorted-key JSON. It catches changes
     to the split's rows or their order, its columns or their values (including the
-    selection tables), and the clip columns' defaults. If this fails for a legitimate
+    selection tables), and the clip columns' defaults. Floats are rounded first (see
+    `_normalize_row`), so last-bit parsing differences between pandas versions and
+    builds don't change the hash. If this fails for a legitimate
     reason, regenerate `EXPECTED_TRAIN_METADATA_SHA256` (see top of file).
     """
     ds = RaincoastDrone(split="train", backend="pandas")
-    rows = list(ds._data)
+    rows = [_normalize_row(row) for row in ds._data]
     assert len(rows) == EXPECTED_LEN["train"]
 
     h = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
