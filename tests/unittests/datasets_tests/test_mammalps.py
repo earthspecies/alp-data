@@ -1,6 +1,8 @@
 """Test suite for the MammAlps camera-trap video dataset."""
 
 import hashlib
+import json
+import logging
 import random
 import shutil
 from pathlib import Path
@@ -33,7 +35,7 @@ CSV_COLUMNS = [
     "width",
     "height",
 ]
-CLIP_COLUMNS = ["start_frame", "end_frame", "frame_stride", "video_fps", "fps"]
+CLIP_COLUMNS = ["start_frame", "end_frame", "frame_stride", "native_fps", "sampled_fps"]
 
 # --- Dataset snapshot (GCS) ---
 # To regenerate:
@@ -53,6 +55,18 @@ EXPECTED_LEN = {
 #   print(hashlib.sha256(np.ascontiguousarray(video).tobytes()).hexdigest())
 EXPECTED_FIRST_ITEM_VIDEO_SHA256 = (
     "5807ef673d8d62165c7be4635811bd949c198fbc3548c11a30ba6e49e5204e4f"
+)
+
+# Computed from the table at `gs://esp-data-ingestion/mammalps/v0.1.0/benchmark_1/metadata/train.csv`,
+# which has the full set of columns and hasn't been copied to `DATA_HOME` yet. Until it
+# is, `test_reference_item_metadata_stability` fails against `DATA_HOME`.
+# To regenerate:
+#   import hashlib, json
+#   from alp_data.datasets import MammAlps
+#   row = MammAlps(split="benchmark-1-train", backend="pandas")._data[0]
+#   print(hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest())
+EXPECTED_FIRST_ITEM_METADATA_SHA256 = (
+    "0e178f7c734b3c6660a54430e40c84229c98b994794de55e371bc0d5451eb217"
 )
 
 
@@ -76,9 +90,9 @@ def _write_split(path: Path, video_paths: list[str]) -> None:
             # Columns added by `mammalps_frame_info.py`
             "start_frame": 0,
             "end_frame": 60,
-            "video_fps": 30.0,
+            "native_fps": 30.0,
             "frame_stride": 1,
-            "fps": 30.0,
+            "sampled_fps": 30.0,
         }
         for video_path in video_paths
     ]
@@ -117,8 +131,8 @@ def test_default_clip_columns(local_split: str, backend: str) -> None:
     assert row["start_frame"] == 0
     assert row["end_frame"] == 60
     assert row["frame_stride"] == 1
-    assert row["video_fps"] == 30.0
-    assert row["fps"] == 30.0
+    assert row["native_fps"] == 30.0
+    assert row["sampled_fps"] == 30.0
 
 
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
@@ -138,9 +152,50 @@ def test_frames_per_second_sets_stride(
     ds = MammAlps(split=local_split, frames_per_second=frames_per_second, backend=backend)
     row = ds._data[0]
     assert row["frame_stride"] == stride
-    assert row["fps"] == fps
-    assert row["video_fps"] == 30.0
+    assert row["sampled_fps"] == fps
+    assert row["native_fps"] == 30.0
     assert ds[0]["video"].shape[0] == n_frames
+
+
+@pytest.mark.parametrize("frames_per_second, warns", [(10, False), (7, True), (60, True)])
+def test_frames_per_second_rounding_warns(
+    local_split: str,
+    caplog: pytest.LogCaptureFixture,
+    frames_per_second: float,
+    warns: bool,
+) -> None:
+    """Test if a warning is logged only when `frames_per_second` does not divide `native_fps`."""
+    with caplog.at_level(logging.WARNING, logger="alp_data"):
+        MammAlps(split=local_split, frames_per_second=frames_per_second)
+    warnings = [r for r in caplog.records if "does not divide" in r.getMessage()]
+    assert len(warnings) == int(warns)
+
+
+def test_frames_per_second_rounding_warns_once_per_rate(
+    local_split: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test if native rates that differ only by float noise give a single warning."""
+    csv_path = MammAlps.info.split_paths[local_split]
+    df = pd.read_csv(csv_path)
+    df["native_fps"] = [29.999999999999996, 30.0, 30.000000000000004]
+    df.to_csv(csv_path, index=False)
+    with caplog.at_level(logging.WARNING, logger="alp_data"):
+        MammAlps(split=local_split, frames_per_second=7)
+    warnings = [r.getMessage() for r in caplog.records if "does not divide" in r.getMessage()]
+    assert warnings == [
+        "frames_per_second=7 does not divide native_fps=30; sampling at 7.5 fps (stride 4)"
+    ]
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_invalid_table_raises(local_split: str, backend: str) -> None:
+    """Test if loading a split whose table fails `validate_video_table` raises."""
+    csv_path = MammAlps.info.split_paths[local_split]
+    df = pd.read_csv(csv_path)
+    df.loc[1, "start_frame"] = 60
+    df.to_csv(csv_path, index=False)
+    with pytest.raises(ValueError, match="row 1: need 0 <= start_frame < end_frame"):
+        MammAlps(split=local_split, backend=backend)
 
 
 @pytest.mark.parametrize("frames_per_second", [0, -1.0, True, "10"])
@@ -317,7 +372,7 @@ def test_reference_item_stability() -> None:
 
     We hash the raw uint8 frame buffer. This catches changes to the split's order,
     the clip columns' defaults, the decoder's frame selection, or the files on GCS.
-    Decoded bytes can depend on the FFmpeg build; if this fails for a legitimate
+    Decoded bytes can depend on the FFmpeg build. If this fails for a legitimate
     reason, regenerate `EXPECTED_FIRST_ITEM_VIDEO_SHA256` (see top of file).
     """
     ds = MammAlps(split="benchmark-1-train", backend="pandas")
@@ -332,3 +387,17 @@ def test_reference_item_stability() -> None:
 
     h = hashlib.sha256(np.ascontiguousarray(video).tobytes()).hexdigest()
     assert h == EXPECTED_FIRST_ITEM_VIDEO_SHA256, f"[0] video sha256 mismatch: {h}"
+
+
+def test_reference_item_metadata_stability() -> None:
+    """Check that the metadata of a canonical item (index 0 of the train split) is stable.
+
+    We hash the row of the split table as sorted-key JSON. It catches changes to the split's
+    order, its columns or their values, and the clip columns' defaults. If this fails for a
+    legitimate reason, regenerate `EXPECTED_FIRST_ITEM_METADATA_SHA256` (see top of file).
+    """
+    ds = MammAlps(split="benchmark-1-train", backend="pandas")
+    row = ds._data[0]
+
+    h = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+    assert h == EXPECTED_FIRST_ITEM_METADATA_SHA256, f"[0] metadata sha256 mismatch: {h}\n{row}"
