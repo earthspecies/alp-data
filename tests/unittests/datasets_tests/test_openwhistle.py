@@ -1,13 +1,11 @@
 """Tests for the OpenWhistle datasets.
 
-Until the data is in the public bucket, run with
-`ALP_DATA_HOME=gs://esp-data-ingestion`. To recompute the `EXPECTED` values
-below after an intentional data change, run this file as a script from the
-repo root and paste what it prints::
+To recompute the `EXPECTED` values below after an intentional data change, run
+this file as a script from the repo root and paste what it prints:
 
-    ALP_DATA_HOME=gs://esp-data-ingestion PYTHONPATH=. \
-        uv run python tests/unittests/datasets_tests/test_openwhistle.py
+    PYTHONPATH=. uv run python tests/unittests/datasets_tests/test_openwhistle.py
 """
+
 
 import random
 
