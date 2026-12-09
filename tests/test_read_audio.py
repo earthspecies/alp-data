@@ -371,9 +371,7 @@ def test_read_audio_ffmpeg_unparseable_probe_raises(monkeypatch) -> None:
     """
 
     # ffprobe exited 0 but produced no stream line.
-    monkeypatch.setattr(
-        read_utils.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="")
-    )
+    monkeypatch.setattr(read_utils.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=""))
 
     with pytest.raises(FFmpegSegmentError) as excinfo:
         _read_audio_ffmpeg("gs://bucket/file.wav", 0.0, 1.0, anonymous=True)
@@ -524,7 +522,11 @@ def test_read_audio_remote_segments_use_sfseek(monkeypatch, path) -> None:
 
 @pytest.mark.parametrize(
     ("path", "route"),
-    [("gs://bucket/a.mp3", "ffmpeg"), ("https://host/a.m4a", "ffmpeg"), ("r2://bucket/a.mp3", "by_time")],
+    [
+        ("gs://bucket/a.mp3", "ffmpeg"),
+        ("https://host/a.m4a", "ffmpeg"),
+        ("r2://bucket/a.mp3", "by_time"),
+    ],
 )
 def test_read_audio_other_formats_skip_sfseek(monkeypatch, path, route) -> None:
     """Formats outside WAV/FLAC/OGG keep the ffmpeg or download reader."""
@@ -586,3 +588,48 @@ def test_sfseek_works_in_forked_workers() -> None:
 
 def _fail_if_called(*args: object, **kwargs: object) -> None:
     raise AssertionError("sfseek fell back to the default reader")
+
+
+# ---- sfseek on the same WAV under every remote scheme -----
+
+_NOISE_LOCAL = "tests/samples/noise.wav"
+_NOISE_REMOTE = [
+    "gs://esp-ci-cd-tests/esp-data-tests/sfseek/noise.wav",
+    "r2://esp-ci-cd-tests/esp-data-tests/sfseek/noise.wav",
+    "https://pub-ad974658c4664976b92e83cd9e627e83.r2.dev/test/noise.wav",
+]
+"""Copies of `_NOISE_LOCAL` (16 kHz, 16-bit mono), byte for byte, on GCS, R2 and a public R2 URL."""
+
+
+@pytest.fixture(scope="module")
+def noise_local() -> tuple[np.ndarray, int]:
+    """The local copy of the noise file, decoded whole."""
+    audio, sr = read_audio(_NOISE_LOCAL)
+    return audio.astype(np.float32), sr
+
+
+@pytest.mark.network
+@pytest.mark.parametrize("path", _NOISE_REMOTE)
+@pytest.mark.parametrize(("start", "end"), [(3.0, 4.5), (30.0, None)])
+def test_sfseek_reads_the_remote_copy_exactly(monkeypatch, noise_local, path, start, end) -> None:
+    """A segment of each remote copy is read by sfseek and equals the local file's slice.
+
+    The ffmpeg and download readers fail the test if called, so a silent fallback
+    cannot pass. `(30.0, None)` reads to the last frame.
+    """
+    try:
+        read_utils.filesystem_from_path(read_utils.anypath(path)).info(
+            str(read_utils.anypath(path))
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure means "endpoint unreachable, skip"
+        pytest.skip(f"{path} is unreachable: {type(exc).__name__}: {exc}")
+    monkeypatch.setattr(read_utils, "_read_audio_ffmpeg", _fail_if_called)
+    monkeypatch.setattr(read_utils, "_read_audio_by_time", _fail_if_called)
+    local, local_sr = noise_local
+
+    audio, sr = read_audio(path, start_time=start, end_time=end)
+
+    assert sr == local_sr
+    assert audio.dtype == np.float32
+    expected = local[int(start * sr) : None if end is None else int(end * sr)]
+    np.testing.assert_array_equal(audio, expected)

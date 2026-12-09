@@ -6,10 +6,12 @@ extensions against a real object-storage endpoint, which is the case they were
 added for, and pin down the behaviours documented in `alp_data.io.filesystem`
 and `docs/io.md` (no listing API, range reads, HEAD-based `exists`).
 
-The last group covers `read_audio` over HTTP(S): a time-range read streams the
-segment with ffmpeg range requests instead of downloading the whole file, the
-same fast path `gs://` paths already take. Those tests need the ffmpeg binaries
-and skip without them, since the `tests/io` CI job does not install ffmpeg.
+The last group covers `read_audio` over HTTP(S): a time-range read of a WAV
+seeks inside the object with libsndfile over range requests (the sfseek reader,
+the default for remote WAV/FLAC/OGG) instead of downloading the whole file. When
+that read fails, `read_audio` falls back to streaming the segment with ffmpeg;
+the fallback test needs the ffmpeg binaries and skips without them, since the
+`tests/io` CI job does not install ffmpeg.
 
 They are marked `network` and skip when the bucket is unreachable, so an offline
 checkout still passes. Run only these with `pytest -m network`, or skip them
@@ -39,8 +41,8 @@ WAV_NAME = "beans_v0.1.0_raw_audio_egyptian_fruit_bats_10360.wav"
 WAV_URL = f"{R2_PUBLIC_DIR}/{WAV_NAME}"
 WAV_SR = 250000
 WAV_FRAMES = 598863
-"""Sample rate and frame count of `WAV_URL`: a mono 32-bit float WAV, so an
-ffmpeg segment decode is lossless and can be compared exactly."""
+"""Sample rate and frame count of `WAV_URL`: a mono 32-bit float WAV, so every
+reader decodes it losslessly and segments can be compared exactly."""
 
 pytestmark = pytest.mark.network
 
@@ -187,19 +189,24 @@ def test_get_audio_info_over_https():
     assert info["format"] == "WAV"
 
 
-@requires_ffmpeg
-def test_read_audio_segment_over_https_uses_ffmpeg(monkeypatch):
-    """A time range takes the ffmpeg streaming path, not the download fallback.
+def _forbid(monkeypatch, *names):
+    """Replace the named `read_utils` readers with stubs that fail the test if called."""
+    for name in names:
 
-    The fallback is replaced by a raising stub, so a silently degraded read
-    (`FFmpegSegmentError` caught and swallowed by `read_audio`) fails the test
-    instead of passing with the right numbers for the wrong reason.
+        def called(*args, _name=name, **kwargs):
+            raise AssertionError(f"expected no call to {_name}")
+
+        monkeypatch.setattr(read_utils, name, called)
+
+
+def test_read_audio_segment_over_https_seeks_with_libsndfile(monkeypatch):
+    """A time range of a WAV takes the sfseek reader: no ffmpeg, no full download.
+
+    The other readers are replaced by raising stubs, so a silently degraded read
+    (an sfseek failure caught by `read_audio`, then a fallback that happens to
+    return the right numbers) fails the test instead of passing.
     """
-
-    def no_fallback(*args, **kwargs):
-        raise AssertionError("expected the ffmpeg segment path, got the full-download fallback")
-
-    monkeypatch.setattr(read_utils, "_read_audio_by_time", no_fallback)
+    _forbid(monkeypatch, "_read_audio_ffmpeg", "_read_audio_by_time")
 
     segment, sr = read_audio(WAV_URL, start_time=1.0, end_time=1.5)
 
@@ -208,9 +215,8 @@ def test_read_audio_segment_over_https_uses_ffmpeg(monkeypatch):
     assert segment.shape == (int(0.5 * WAV_SR),)
 
 
-@requires_ffmpeg
 def test_read_audio_segment_over_https_matches_full_download():
-    """The streamed segment is the exact same audio a full download decodes.
+    """The seeked segment is the exact same audio a full download decodes.
 
     The source is 32-bit float WAV, so both paths decode losslessly and the
     frames must agree bit for bit.
@@ -222,17 +228,15 @@ def test_read_audio_segment_over_https_matches_full_download():
     np.testing.assert_array_equal(segment, expected.astype(np.float32))
 
 
-@requires_ffmpeg
 def test_read_audio_segment_over_https_reads_to_end_of_file():
-    """With no `end_time`, ffmpeg streams from the offset to the last frame."""
+    """With no `end_time`, the segment runs from the offset to the last frame."""
     segment, sr = read_audio(WAV_URL, start_time=2.0)
     assert sr == WAV_SR
     assert segment.shape == (WAV_FRAMES - 2 * WAV_SR,)
 
 
-@requires_ffmpeg
 def test_read_audio_segment_over_plain_http():
-    """A `http://` URL reaches the same ffmpeg path and decodes identically."""
+    """A `http://` URL reaches the same reader and decodes identically."""
     http_url = WAV_URL.replace("https://", "http://", 1)
     segment, sr = read_audio(http_url, start_time=1.0, end_time=1.5)
     expected, _ = read_audio(WAV_URL, start_time=1.0, end_time=1.5)
@@ -242,12 +246,21 @@ def test_read_audio_segment_over_plain_http():
 
 
 @requires_ffmpeg
-def test_read_audio_segment_passes_url_verbatim_and_unauthenticated(monkeypatch):
-    """ffmpeg gets the URL as given, with no GCS rewriting and no bearer token.
+def test_read_audio_segment_falls_back_to_ffmpeg_unauthenticated(monkeypatch):
+    """When sfseek fails, ffmpeg streams the segment: URL verbatim, no credentials.
 
-    An arbitrary HTTP(S) endpoint must never be sent GCS credentials, and the
-    URL must not be run through the `gs://` REST-URL conversion.
+    sfseek is made to fail, and the full download forbidden, so the read must
+    come from ffmpeg. An arbitrary HTTP(S) endpoint must never be sent GCS
+    credentials, and the URL must not be run through the `gs://` REST-URL
+    conversion. The decode is lossless, so it equals the full download exactly.
     """
+
+    def sfseek_fails(*args, **kwargs):
+        raise RuntimeError("simulated sfseek failure")
+
+    monkeypatch.setattr(read_utils, "_read_audio_sfseek", sfseek_fails)
+    expected, _ = read_utils._read_audio_by_time(WAV_URL, 1.0, 1.5)
+    _forbid(monkeypatch, "_read_audio_by_time")
     commands = []
     real_run = read_utils.subprocess.run
 
@@ -257,8 +270,10 @@ def test_read_audio_segment_passes_url_verbatim_and_unauthenticated(monkeypatch)
 
     monkeypatch.setattr(read_utils.subprocess, "run", spy)
 
-    read_audio(WAV_URL, start_time=0.0, end_time=0.1)
+    segment, sr = read_audio(WAV_URL, start_time=1.0, end_time=1.5)
 
+    assert sr == WAV_SR
+    np.testing.assert_array_equal(segment, expected.astype(np.float32))
     assert [cmd[0] for cmd in commands] == ["ffprobe", "ffmpeg"]
     for cmd in commands:
         assert WAV_URL in cmd
