@@ -1,12 +1,12 @@
 """Unitary tests of audio file reading functions."""
 
+import importlib
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import soundfile as sf
 
-import alp_data.io.filesystem as fs_module
 import alp_data.io.read_utils as read_utils
 from alp_data.io.read_utils import (
     FFmpegSegmentError,
@@ -371,7 +371,9 @@ def test_read_audio_ffmpeg_unparseable_probe_raises(monkeypatch) -> None:
     """
 
     # ffprobe exited 0 but produced no stream line.
-    monkeypatch.setattr(read_utils.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=""))
+    monkeypatch.setattr(
+        read_utils.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="")
+    )
 
     with pytest.raises(FFmpegSegmentError) as excinfo:
         _read_audio_ffmpeg("gs://bucket/file.wav", 0.0, 1.0, anonymous=True)
@@ -444,6 +446,21 @@ def test_read_audio_by_time_frame_math(
     assert seen == {"anonymous": True}
 
 
+@pytest.mark.parametrize(("suffix", "subtype"), [(".flac", "PCM_16"), (".ogg", "VORBIS")])
+def test_read_audio_seek_matches_full_decode(tmp_path, suffix, subtype) -> None:
+    """A FLAC/Ogg segment read by seeking equals the same slice of a full decode."""
+    sr = 16000
+    rng = np.random.default_rng(0)
+    path = tmp_path / f"noise{suffix}"
+    sf.write(path, rng.uniform(-0.5, 0.5, 10 * sr), sr, subtype=subtype)
+    full, _ = read_audio(str(path))
+
+    segment, out_sr = read_audio(str(path), start_time=3.0, end_time=4.5)
+
+    assert out_sr == sr
+    np.testing.assert_array_equal(segment, full[3 * sr : int(4.5 * sr)])
+
+
 @pytest.mark.parametrize(
     ("path", "anonymous", "expected_kwargs"),
     [
@@ -464,6 +481,8 @@ def test_filesystem_from_path_honours_anonymous(
         seen.update(protocol=protocol, kwargs=kwargs)
         return "fs"
 
+    # `alp_data.io` re-exports the `filesystem` function under the submodule's name.
+    fs_module = importlib.import_module("alp_data.io.filesystem")
     monkeypatch.setattr(fs_module, "filesystem", _filesystem)
 
     assert fs_module.filesystem_from_path(path, anonymous=anonymous) == "fs"
@@ -545,23 +564,6 @@ def _forbid_full_downloads(monkeypatch) -> None:
     monkeypatch.setattr(read_utils, "tempfile", SimpleNamespace(NamedTemporaryFile=_fail_if_called))
 
 
-# ---- seeking on audio already in the test bucket -----
-
-_LONG_TONE = "gs://esp-ci-cd-tests/esp-data-tests/long_tone_600s_16k_float.wav"
-
-
-def test_seek_matches_ffmpeg_on_existing_gcs_file(monkeypatch) -> None:
-    """A long float WAV already in the test bucket: the seeking read equals the ffmpeg reader."""
-    path = _LONG_TONE
-    expected, expected_sr = read_utils._read_audio_ffmpeg(read_utils.anypath(path), 123.5, 128.5)
-    _forbid_full_downloads(monkeypatch)
-
-    audio, sr = read_audio(path, start_time=123.5, end_time=128.5)
-
-    assert sr == expected_sr
-    np.testing.assert_array_equal(audio, expected)
-
-
 # ---- seeking on the same WAV under every remote scheme -----
 
 _NOISE_LOCAL = "tests/samples/noise.wav"
@@ -599,5 +601,5 @@ def test_seek_reads_the_remote_copy_exactly(monkeypatch, noise_local, path, star
 
     assert sr == local_sr
     assert audio.dtype == np.float64
-    expected = local[int(start * sr) : None if end is None else int(end * sr)]
+    expected = local[round(start * sr) : None if end is None else round(end * sr)]
     np.testing.assert_array_equal(audio, expected)

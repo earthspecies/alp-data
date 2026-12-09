@@ -455,7 +455,7 @@ audio, sample_rate = read_audio(
 ```
 
 !!! tip
-    For GCS paths and `http(s)://` URLs, a time-range read fetches just the requested segment with `ffmpeg` instead of downloading the whole file — much faster for large recordings. Having the `ffmpeg` and `ffprobe` binaries installed is therefore recommended. Without them, `read_audio` falls back to downloading the full file and still works.
+    A time-range read of a WAV, FLAC or OGG file seeks inside it with libsndfile, so only the requested segment is fetched, on every backend (GCS, R2/S3, `http(s)://`). For other formats (MP3, M4A, ...) on GCS paths and `http(s)://` URLs, it fetches just the segment with `ffmpeg` instead of downloading the whole file — much faster for large recordings. Having the `ffmpeg` and `ffprobe` binaries installed is therefore recommended. Without them, `read_audio` falls back to downloading the full file and still works.
 
     Install ffmpeg:
 

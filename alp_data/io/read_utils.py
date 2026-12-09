@@ -499,8 +499,9 @@ def _read_audio_by_time(
 ) -> tuple[np.ndarray, int]:
     """Read an audio segment by time, seeking within the file where possible.
 
-    Opens the file through fsspec with a block cache (256 KiB blocks, several kept
-    so the backward seeks of FLAC/Ogg decoding are served from cache), determines
+    Opens the file through fsspec, with a block cache for WAV/FLAC/OGG (256 KiB
+    blocks, several kept so the backward seeks of FLAC/Ogg decoding are served
+    from cache), determines
     the sample rate, converts the time range to frame indices (rounded to the
     nearest frame), and decodes via `soundfile.read`. For WAV/FLAC/OGG, libsndfile
     seeks to the segment, so a remote read fetches only the header and the blocks
@@ -535,9 +536,14 @@ def _read_audio_by_time(
 
     try:
         fs = filesystem_from_path(file_path, anonymous=anonymous)
-        with fs.open(
-            str(file_path), "rb", block_size=_SEEK_BLOCK_SIZE, cache_type="blockcache"
-        ) as fp:
+        # A block cache serves the seeks of WAV/FLAC/OGG; other formats are read
+        # whole, which the default cache does in far fewer requests.
+        open_kwargs = (
+            {"block_size": _SEEK_BLOCK_SIZE, "cache_type": "blockcache"}
+            if extension.lower() in _SEEK_SUFFIXES
+            else {}
+        )
+        with fs.open(str(file_path), "rb", **open_kwargs) as fp:
             try:
                 info = sf.info(fp)
                 file_sr = info.samplerate
