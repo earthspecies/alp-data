@@ -1,5 +1,6 @@
 """Unitary tests of audio file reading functions."""
 
+import importlib
 from types import SimpleNamespace
 
 import numpy as np
@@ -392,3 +393,213 @@ def test_read_audio_ffmpeg_input_sr_mismatch_warns(monkeypatch, caplog) -> None:
     with caplog.at_level("WARNING", logger="alp_data"):
         _read_audio_ffmpeg("gs://bucket/file.wav", 0.0, 1.0, input_sr=44100, anonymous=True)
     assert any("doesn't match" in r.message for r in caplog.records)
+
+
+class _LocalFS:
+    """Stand-in for a remote filesystem that opens a fixed local file."""
+
+    def __init__(self, local_path: str) -> None:
+        self.local_path = local_path
+        self.open_kwargs: dict[str, object] = {}
+
+    def open(self, path: str, mode: str = "rb", **kwargs: object) -> object:
+        self.open_kwargs = kwargs
+        return open(self.local_path, mode)  # noqa: SIM115 - closed by the caller's with
+
+
+@pytest.mark.parametrize(
+    ("start_time", "end_time", "expected"),
+    [
+        (0.0, 1.0, (0, 1000)),
+        (0.25, 0.5, (250, 500)),
+        (0.2496, 0.5004, (250, 500)),  # rounded to the nearest frame, not truncated
+        (1.5, None, (1500, 2000)),
+        (1.5, 5.0, (1500, 2000)),  # end past EOF is clipped
+        (3.0, 4.0, (2000, 2000)),  # start past EOF gives an empty read
+    ],
+)
+def test_read_audio_by_time_frame_math(
+    tmp_path, monkeypatch, start_time, end_time, expected
+) -> None:
+    """`_read_audio_by_time` seeks over a block cache and returns the right float64 frames."""
+    sr = 1000
+    data = np.linspace(-1, 1, 2 * sr, dtype=np.float32)
+    local = tmp_path / "ramp.wav"
+    sf.write(local, data, sr, subtype="FLOAT")
+    fake_fs = _LocalFS(str(local))
+    seen: dict[str, object] = {}
+
+    def _fs_from_path(path: object, anonymous: bool | None = None) -> _LocalFS:
+        seen["anonymous"] = anonymous
+        return fake_fs
+
+    monkeypatch.setattr(read_utils, "filesystem_from_path", _fs_from_path)
+
+    audio, out_sr = read_utils._read_audio_by_time(
+        "gs://bucket/ramp.wav", start_time, end_time, anonymous=True
+    )
+
+    assert out_sr == sr
+    assert audio.dtype == np.float64
+    np.testing.assert_array_equal(audio, data[expected[0] : expected[1]])
+    assert fake_fs.open_kwargs == {"block_size": 2**18, "cache_type": "blockcache"}
+    assert seen == {"anonymous": True}
+
+
+@pytest.mark.parametrize(("suffix", "subtype"), [(".flac", "PCM_16"), (".ogg", "VORBIS")])
+def test_read_audio_seek_matches_full_decode(tmp_path, suffix, subtype) -> None:
+    """A FLAC/Ogg segment read by seeking equals the same slice of a full decode."""
+    sr = 16000
+    rng = np.random.default_rng(0)
+    path = tmp_path / f"noise{suffix}"
+    sf.write(path, rng.uniform(-0.5, 0.5, 10 * sr), sr, subtype=subtype)
+    full, _ = read_audio(str(path))
+
+    segment, out_sr = read_audio(str(path), start_time=3.0, end_time=4.5)
+
+    assert out_sr == sr
+    np.testing.assert_array_equal(segment, full[3 * sr : int(4.5 * sr)])
+
+
+@pytest.mark.parametrize(
+    ("path", "anonymous", "expected_kwargs"),
+    [
+        ("gs://b/a.wav", True, {"token": "anon"}),
+        ("gs://b/a.wav", False, {"token": "google_default"}),
+        ("gs://b/a.wav", None, {}),
+        ("r2://b/a.wav", True, {}),  # `anonymous` applies to gs:// only
+        ("r2://b/a.wav", False, {}),
+    ],
+)
+def test_filesystem_from_path_honours_anonymous(
+    monkeypatch, path, anonymous, expected_kwargs
+) -> None:
+    """`anonymous` picks the GCS credentials the same way as the ffmpeg reader."""
+    seen: dict[str, object] = {}
+
+    def _filesystem(protocol: str, **kwargs: object) -> str:
+        seen.update(protocol=protocol, kwargs=kwargs)
+        return "fs"
+
+    # `alp_data.io` re-exports the `filesystem` function under the submodule's name.
+    fs_module = importlib.import_module("alp_data.io.filesystem")
+    monkeypatch.setattr(fs_module, "filesystem", _filesystem)
+
+    assert fs_module.filesystem_from_path(path, anonymous=anonymous) == "fs"
+    assert seen["kwargs"] == expected_kwargs
+
+
+def _route_spies(monkeypatch) -> dict[str, list]:
+    """Replace the two segment readers with recorders; return the calls' `anonymous` values."""
+    calls: dict[str, list] = {"ffmpeg": [], "by_time": []}
+
+    def _ffmpeg(*args: object, anonymous: bool | None = None, **kwargs: object) -> tuple:
+        calls["ffmpeg"].append(anonymous)
+        return np.ones(10, dtype=np.float32), 2
+
+    def _by_time(*args: object, anonymous: bool | None = None, **kwargs: object) -> tuple:
+        calls["by_time"].append(anonymous)
+        return np.ones(10), 3
+
+    monkeypatch.setattr(read_utils, "_read_audio_ffmpeg", _ffmpeg)
+    monkeypatch.setattr(read_utils, "_read_audio_by_time", _by_time)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "gs://bucket/a.wav",
+        "gs://bucket/a.WAV",
+        "https://host/a.flac",
+        "http://host/a.ogg",
+        "r2://bucket/a.wav",
+        "s3://bucket/a.wav",
+        "/data/a.wav",
+    ],
+)
+def test_read_audio_seekable_segments_skip_ffmpeg(monkeypatch, path) -> None:
+    """A WAV/FLAC/OGG segment, local or remote, is read by seeking, never by ffmpeg."""
+    calls = _route_spies(monkeypatch)
+    read_audio(path, start_time=0.0, end_time=1.0, anonymous=False)
+    assert calls == {"ffmpeg": [], "by_time": [False]}
+
+
+@pytest.mark.parametrize(
+    ("path", "route"),
+    [
+        ("gs://bucket/a.mp3", "ffmpeg"),
+        ("https://host/a.m4a", "ffmpeg"),
+        ("r2://bucket/a.mp3", "by_time"),
+        ("/data/a.mp3", "by_time"),
+    ],
+)
+def test_read_audio_other_formats_keep_their_reader(monkeypatch, path, route) -> None:
+    """Formats outside WAV/FLAC/OGG keep the ffmpeg range reader on gs/http(s)."""
+    calls = _route_spies(monkeypatch)
+    read_audio(path, start_time=0.0, end_time=1.0, anonymous=True)
+    assert calls == {"ffmpeg": [], "by_time": []} | {route: [True]}
+
+
+def test_read_audio_ffmpeg_fallback_keeps_anonymous(monkeypatch) -> None:
+    """When ffmpeg fails, the fallback read gets the caller's `anonymous`."""
+    calls = _route_spies(monkeypatch)
+
+    def _ffmpeg_fails(*args: object, **kwargs: object) -> None:
+        raise FFmpegSegmentError("ffmpeg not installed", "no ffmpeg")
+
+    monkeypatch.setattr(read_utils, "_read_audio_ffmpeg", _ffmpeg_fails)
+    read_audio("gs://bucket/a.mp3", start_time=0.0, end_time=1.0, anonymous=False)
+    assert calls["by_time"] == [False]
+
+
+def _fail_if_called(*args: object, **kwargs: object) -> None:
+    raise AssertionError("the segment read did not seek")
+
+
+def _forbid_full_downloads(monkeypatch) -> None:
+    """Fail the test if a segment read uses ffmpeg or downloads the whole file."""
+    for name in ("_read_audio_ffmpeg", "_read_audio_with_librosa", "_read_audio_from_tmpfile"):
+        monkeypatch.setattr(read_utils, name, _fail_if_called)
+    monkeypatch.setattr(read_utils, "tempfile", SimpleNamespace(NamedTemporaryFile=_fail_if_called))
+
+
+# ---- seeking on the same WAV under every remote scheme -----
+
+_NOISE_LOCAL = "tests/samples/noise.wav"
+_NOISE_REMOTE = [
+    "gs://esp-ci-cd-tests/esp-data-tests/sfseek/noise.wav",
+    "r2://esp-ci-cd-tests/esp-data-tests/sfseek/noise.wav",
+    "https://pub-ad974658c4664976b92e83cd9e627e83.r2.dev/test/noise.wav",
+]
+"""Copies of `_NOISE_LOCAL` (16 kHz, 16-bit mono), byte for byte, on GCS, R2 and a public R2 URL."""
+
+
+@pytest.fixture(scope="module")
+def noise_local() -> tuple[np.ndarray, int]:
+    """The local copy of the noise file, decoded whole."""
+    return read_audio(_NOISE_LOCAL)
+
+
+@pytest.mark.network
+@pytest.mark.parametrize("path", _NOISE_REMOTE)
+@pytest.mark.parametrize(("start", "end"), [(3.0, 4.5), (30.0, None)])
+def test_seek_reads_the_remote_copy_exactly(monkeypatch, noise_local, path, start, end) -> None:
+    """A segment of each remote copy is read by seeking and equals the local file's slice.
+
+    ffmpeg and every whole-file download fail the test if called, so a silent
+    fallback cannot pass. `(30.0, None)` reads to the last frame.
+    """
+    try:
+        read_utils.filesystem_from_path(path).info(str(read_utils.anypath(path)))
+    except Exception as exc:  # noqa: BLE001 - any failure means "endpoint unreachable, skip"
+        pytest.skip(f"{path} is unreachable: {type(exc).__name__}: {exc}")
+    _forbid_full_downloads(monkeypatch)
+    local, local_sr = noise_local
+
+    audio, sr = read_audio(path, start_time=start, end_time=end)
+
+    assert sr == local_sr
+    assert audio.dtype == np.float64
+    expected = local[round(start * sr) : None if end is None else round(end * sr)]
+    np.testing.assert_array_equal(audio, expected)

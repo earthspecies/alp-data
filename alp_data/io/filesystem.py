@@ -106,6 +106,7 @@ def filesystem(
 
 def filesystem_from_path(
     path: str | AnyPathT,
+    anonymous: bool | None = None,
 ) -> GCSFileSystem | S3FileSystem | LocalFileSystem | HTTPFileSystem:
     """Determines and returns the appropriate cached filesystem based on the path.
 
@@ -119,6 +120,11 @@ def filesystem_from_path(
     path : str or AnyPathT
         The path string or path object (e.g., Path, GSPath, R2Path) whose
         protocol determines the filesystem to return.
+    anonymous : bool or None, optional
+        GCS credential mode, for `gs://` paths only. None (default) uses ambient
+        credentials when available and anonymous access otherwise; True always
+        accesses anonymously; False requires credentials, so opening a file
+        without them fails instead of silently going anonymous.
 
     Returns
     -------
@@ -134,6 +140,10 @@ def filesystem_from_path(
     path = anypath(str(path))
 
     if isinstance(path, PureGSPath):
+        if anonymous is True:
+            return filesystem("gcs", token="anon")
+        if anonymous is False:
+            return filesystem("gcs", token="google_default")
         return filesystem("gcs")
     elif isinstance(path, PureR2Path):
         return filesystem("r2")
