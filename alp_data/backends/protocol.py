@@ -399,6 +399,23 @@ class DataBackend(Protocol):
         """
         ...
 
+    def to_records(self) -> list[dict[str, Any]]:
+        """Convert the whole table to a list of row dictionaries.
+
+        Every value keeps its column's type.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            One dictionary per row, mapping column names to values.
+
+        Raises
+        ------
+        RuntimeError
+            If the backend is in streaming mode.
+        """
+        ...
+
     def filter_isin(
         self,
         column: str,

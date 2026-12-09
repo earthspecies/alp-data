@@ -1,5 +1,7 @@
 """Tests for backend implementations."""
 
+from pathlib import Path
+
 import pandas as pd
 import polars as pl
 import pytest
@@ -281,3 +283,26 @@ class TestBackendFactory:
         """Test getting invalid backend raises error."""
         with pytest.raises(ValueError, match="Unknown backend"):
             get_backend("invalid")  # type: ignore
+
+
+@pytest.mark.parametrize("backend_cls", [PandasBackend, PolarsBackend])
+def test_to_records_keeps_column_types(backend_cls: type) -> None:
+    """Test if `to_records` returns every row with each column's own type."""
+    module = pd if backend_cls is PandasBackend else pl
+    backend = backend_cls(module.DataFrame({"start_frame": [0, 10], "native_fps": [30.0, 25.0]}))
+    records = backend.to_records()
+    assert records == [
+        {"start_frame": 0, "native_fps": 30.0},
+        {"start_frame": 10, "native_fps": 25.0},
+    ]
+    assert all(type(r["start_frame"]) is int for r in records)
+    assert backend_cls(module.DataFrame({"a": []})).to_records() == []
+
+
+@pytest.mark.parametrize("backend_cls", [PandasBackend, PolarsBackend])
+def test_to_records_streaming_raises(backend_cls: type, tmp_path: Path) -> None:
+    csv_path = tmp_path / "table.csv"
+    pd.DataFrame({"a": [1, 2]}).to_csv(csv_path, index=False)
+    backend = backend_cls.from_csv(str(csv_path), streaming=True)
+    with pytest.raises(RuntimeError, match="to_records"):
+        backend.to_records()

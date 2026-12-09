@@ -341,6 +341,22 @@ class PolarsBackend(DataBackend):
             for row in self._df.iter_rows(named=True):
                 yield row
 
+    def to_records(self) -> list[dict[str, Any]]:
+        """Convert the whole table to a list of row dictionaries.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            One dictionary per row, mapping column names to values.
+
+        Raises
+        ------
+        RuntimeError
+            If the backend is in streaming mode.
+        """  # noqa: DOC502 - raised by `_ensure_not_streaming`, not directly
+        self._ensure_not_streaming("to_records")
+        return self._df.to_dicts()
+
     def iter_batches(self, batch_size: int = 1000) -> Iterator["PolarsBackend"]:
         """Iterate over DataFrame in batches.
 
