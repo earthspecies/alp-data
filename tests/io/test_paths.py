@@ -4,6 +4,7 @@ This module tests the integration between path objects (from paths.py) and
 filesystem operations (from filesystem.py).
 """
 
+import multiprocessing
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -75,6 +76,46 @@ def test_filesystem_from_path():
     http_path = anypath("http://example.com/datasets/file.json")
     fs = filesystem_from_path(http_path)
     assert isinstance(fs, HTTPFileSystem)
+
+
+_parent_fs = {}
+"""Filesystems the test process built before forking, inherited by forked children."""
+
+
+def _child_reuses_parent_fs(protocol):
+    return filesystem(protocol) is _parent_fs[protocol]
+
+
+def test_filesystem_is_cached_per_process():
+    """A forked child builds its own filesystem instead of reusing its parent's."""
+    _parent_fs["http"] = filesystem("http")
+    assert filesystem("http") is _parent_fs["http"]
+    with multiprocessing.get_context("fork").Pool(2) as pool:
+        assert pool.map(_child_reuses_parent_fs, ["http"] * 2) == [False, False]
+
+
+def _read_header(path):
+    path = anypath(path)
+    return filesystem_from_path(path).cat_file(str(path), start=0, end=4)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "gs://esp-ci-cd-tests/esp-data-tests/sfseek/noise.wav",
+        "r2://esp-ci-cd-tests/esp-data-tests/sfseek/noise.wav",
+    ],
+)
+def test_cloud_filesystem_works_in_forked_workers(path):
+    """After the parent used gcsfs/s3fs, a forked worker can still read through it.
+
+    Without a per-process cache the child gets the parent's instance, which fsspec
+    refuses to use there ("This class is not fork-safe"). This is a safety net: the
+    docs still require the `spawn` start method for DataLoader workers.
+    """
+    assert _read_header(path) == b"RIFF"  # the parent builds the filesystem first
+    with multiprocessing.get_context("fork").Pool(2) as pool:
+        assert pool.map(_read_header, [path] * 2) == [b"RIFF", b"RIFF"]
 
 
 @pytest.mark.parametrize("protocol", ["http", "https"])

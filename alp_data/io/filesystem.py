@@ -3,6 +3,7 @@ This file offers functionalities necessary to manipulate different sort of files
 """
 
 import logging
+import os
 from functools import cache
 from typing import Literal
 
@@ -19,7 +20,6 @@ from .paths import AnyPathT, PureGSPath, PureHTTPPath, PureHTTPSPath, PureR2Path
 logger = logging.getLogger("alp_data")
 
 
-@cache
 def filesystem(
     protocol: Literal["gcs", "gs", "r2", "local", "http", "https"] = "local",
     **kwargs: dict,
@@ -53,7 +53,10 @@ def filesystem(
     (access key ID, secret access key, endpoint URL) from GCP Secret Manager.
 
     The results are cached so subsequent calls with the same protocol and keyword
-    parameters will return the identical filesystem instance.
+    parameters will return the identical filesystem instance. The cache is kept per
+    process: a forked child (a dataloader worker, for example) builds its own
+    instance, since fsspec's async filesystems refuse to run in a process other than
+    the one that created them.
 
     Parameters
     ----------
@@ -83,6 +86,35 @@ def filesystem(
     >>> local_fs_again = filesystem("local")
     >>> local_fs is local_fs_again
     True
+    """  # noqa: DOC502 - raised by `_filesystem`, not directly
+    return _filesystem(protocol, os.getpid(), **kwargs)
+
+
+@cache
+def _filesystem(
+    protocol: str, pid: int, **kwargs: dict
+) -> GCSFileSystem | S3FileSystem | LocalFileSystem | HTTPFileSystem:
+    """Build the filesystem for `protocol`, cached per process id.
+
+    Parameters
+    ----------
+    protocol : str
+        See `filesystem`.
+    pid : int
+        Id of the calling process. It is part of the cache key only, so a forked
+        child never reuses its parent's instance.
+    **kwargs : dict
+        Passed to the filesystem constructor.
+
+    Returns
+    -------
+    GCSFileSystem or S3FileSystem or LocalFileSystem or HTTPFileSystem
+        The filesystem instance.
+
+    Raises
+    ------
+    ValueError
+        If an unsupported protocol is provided.
     """
     if protocol in ["gcs", "gs"]:
         return GCSFileSystem(**kwargs)
