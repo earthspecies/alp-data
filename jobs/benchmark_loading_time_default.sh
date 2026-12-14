@@ -23,7 +23,7 @@ if [ -z "$DATASET" ]; then
     exit 1
 fi
 
-WORKDIR=~/esp-data
+WORKDIR=~/alp-data
 SCRIPT=scripts/benchmarks/loading_time.py
 
 echo "=== Starting job at $(date) ==="

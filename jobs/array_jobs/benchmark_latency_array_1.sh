@@ -7,7 +7,7 @@
 #SBATCH --mail-type=FAIL
 #SBATCH --mail-type=END
 
-cd ~/esp-data
+cd ~/alp-data
 uv sync --group benchmark
 
 srun uv run python scripts/benchmarks/benchmark_latency.py \
