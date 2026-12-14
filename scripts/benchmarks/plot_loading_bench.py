@@ -11,7 +11,7 @@ set_logging_config()
 
 def plot_last_experiment_results_against_all(results: pd.DataFrame) -> None:
     """Plots last experiment results against all saved benchmark results with the same configuration
-    (dataset_name, split_name, sample_rate).
+    (dataset_name, split_name, sample_rate, frames_per_second).
     Boxplots are created for each measured metric, with the last experiment results overlaid as red
     dots.
     Parameters
@@ -31,6 +31,12 @@ def plot_last_experiment_results_against_all(results: pd.DataFrame) -> None:
     if sr is None:
         sr = "default"
     df = df[df["sample_rate"] == sr]
+    # Results saved before video support have no frames_per_second column
+    fps = results["frames_per_second"].iloc[0] if "frames_per_second" in results else "n/a"
+    if "frames_per_second" in df:
+        df = df[df["frames_per_second"].fillna("n/a").astype(str) == str(fps)]
+    elif fps != "n/a":
+        df = df.iloc[0:0]
 
     # Separate the dataset by data_location
     data_locations = df["data_location"].unique()
@@ -135,7 +141,10 @@ def plot_datasets_results_comparison(
     datalocations = df["data_location"].unique()
     for location in datalocations:
         subset = df[df["data_location"] == location]
-        subset = subset[subset["sample_rate"] == "default"]
+        subset = subset[subset["sample_rate"].isin(["default", "n/a"])]
+        if "frames_per_second" in subset:
+            fps = subset["frames_per_second"].fillna("n/a")
+            subset = subset[fps.isin(["default", "n/a"])]
         subset = subset[subset["split_config"] == "default"]
         fig, axs = plt.subplots(6, 1, figsize=(12, 35))
         boxplot_cols = [

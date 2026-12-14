@@ -3,6 +3,7 @@
 This module provides shared functions and classes used across various benchmark scripts.
 """
 
+import inspect
 import logging
 import os
 import time
@@ -64,8 +65,45 @@ class Timer:
         self.start = (time.perf_counter(), time.process_time())
 
 
+# Arguments that set the output rate of a dataset: audio sample rate or video frame rate
+RATE_ARGS = ("sample_rate", "frames_per_second")
+
+
+def _rate_columns(dataset_cls: type[Dataset], configured: dict) -> dict[str, object]:
+    """Describe the sample rate and frame rate a dataset was built with.
+
+    Parameters
+    ----------
+    dataset_cls : type[Dataset]
+        The dataset class, used to check which of `RATE_ARGS` it accepts.
+    configured : dict
+        Values set for the dataset, e.g. the `dataset` block of a config. Missing or
+        None values mean the dataset's native rate.
+
+    Returns
+    -------
+    dict[str, object]
+        One entry per name in `RATE_ARGS`: the configured value, "default" if the
+        dataset accepts the argument but it is not set, or "n/a" if the dataset
+        does not accept it.
+    """
+    accepted = inspect.signature(dataset_cls.__init__).parameters
+    columns = {}
+    for arg in RATE_ARGS:
+        if arg not in accepted:
+            columns[arg] = "n/a"
+        elif configured.get(arg) is None:
+            columns[arg] = "default"
+        else:
+            columns[arg] = configured[arg]
+    return columns
+
+
 def build_raw_dataset(config_path: Path, data_location: str, dataset_name: str) -> Dataset:
     """Build raw datasets without DataLoaders for direct iteration.
+
+    Datasets are built without resampling by default: `sample_rate=None` and
+    `frames_per_second=None` are passed to whichever of the two the dataset accepts.
 
     Parameters
     ----------
@@ -106,30 +144,33 @@ def build_raw_dataset(config_path: Path, data_location: str, dataset_name: str) 
         raw["split_config"] = "from_config"
         # delete raw["split"]
         del raw["split"]
-        # sample_rate might not be in the config if no resampling is desired
-        raw["sample_rate"] = raw.get("sample_rate", "default")
+        # sample_rate / frames_per_second might not be in the config if no resampling is desired
+        raw.update(_rate_columns(type(dataset), raw))
     else:
         logger.info(f"Building dataset '{dataset_name}' with default parameters")
-        dataset = dataset_class_from_name(dataset_name)(
-            sample_rate=None
+        dataset_cls = dataset_class_from_name(dataset_name)
+        accepted = inspect.signature(dataset_cls.__init__).parameters
+        dataset = dataset_cls(
+            **{arg: None for arg in RATE_ARGS if arg in accepted}
         )  # no resampling by default
         # Get corresponding raw information with following format:
         # dataset_name:
         # split:
         # sample_rate:
+        # frames_per_second:
         # data_root:
         raw = {}
         raw["dataset_name"] = dataset_name
         raw["split_config"] = "default"
         raw["split_name"] = dataset.split
-        # sample_rate column in benchmark results should be default if there is no resampling
-        raw["sample_rate"] = "default"
+        # rate columns in benchmark results should be default if there is no resampling
+        raw.update(_rate_columns(dataset_cls, {}))
         raw["data_root"] = dataset.data_root
 
     return dataset, raw
 
 
-def collate_fn(batch: list[dict]) -> dict:
+def _collate_audio(batch: list[dict]) -> dict:
     """
     Custom collate function to handle variable-length audio sequences.
 
@@ -158,6 +199,67 @@ def collate_fn(batch: list[dict]) -> dict:
     )
 
     return audios
+
+
+def _collate_video(batch: list[dict]) -> torch.Tensor:
+    """Zero-pad each sample's `video` to the longest clip in the batch and stack them.
+
+    Parameters
+    ----------
+    batch : list[dict]
+        Samples with a `video` array of shape `(num_frames, channels, height, width)`.
+
+    Returns
+    -------
+    torch.Tensor
+        Tensor of shape `(batch_size, max_num_frames, channels, height, width)`, with
+        the dtype of the clips.
+
+    Raises
+    ------
+    ValueError
+        If the clips do not all have the same `(channels, height, width)`.
+    """
+    clips = [torch.as_tensor(sample["video"]) for sample in batch]
+    frame_shapes = {tuple(clip.shape[1:]) for clip in clips}
+    if len(frame_shapes) > 1:
+        raise ValueError(f"Cannot batch clips with different frame shapes: {frame_shapes}")
+    max_frames = max(clip.shape[0] for clip in clips)
+    out = torch.zeros((len(clips), max_frames, *frame_shapes.pop()), dtype=clips[0].dtype)
+    for i, clip in enumerate(clips):
+        out[i, : clip.shape[0]] = clip
+    return out
+
+
+def collate_fn(batch: list[dict]) -> torch.Tensor:
+    """
+    Collate a batch of audio or video samples into one tensor.
+
+    Samples with an `audio` key are padded or truncated to 10 s at 16 kHz. Samples
+    with a `video` key are zero-padded on the frame axis to the longest clip in the
+    batch.
+
+    Parameters
+    ----------
+    batch : list[dict]
+        List of samples in the batch.
+
+    Returns
+    -------
+    torch.Tensor
+        The stacked batch, with the batch size as its first dimension.
+
+    Raises
+    ------
+    ValueError
+        If the samples have neither an `audio` nor a `video` key, or if video clips
+        in the batch have different frame shapes.
+    """  # noqa: DOC502 - the frame shape ValueError is raised by _collate_video
+    if "audio" in batch[0]:
+        return _collate_audio(batch)
+    if "video" in batch[0]:
+        return _collate_video(batch)
+    raise ValueError(f"Samples have no 'audio' or 'video' key; keys: {sorted(batch[0])}")
 
 
 def build_dataloader(

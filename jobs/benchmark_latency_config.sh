@@ -35,7 +35,7 @@ if [ -z "$DATA_LOCATION" ]; then
 fi
 
 cd ~/alp-data
-uv sync --group benchmark
+uv sync --group benchmark --group torch
 
 nw_values=(0 2 4 8)
 

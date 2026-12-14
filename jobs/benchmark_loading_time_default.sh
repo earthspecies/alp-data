@@ -29,7 +29,7 @@ SCRIPT=scripts/benchmarks/loading_time.py
 echo "=== Starting job at $(date) ==="
 
 cd "$WORKDIR"
-uv sync --group benchmark
+uv sync --group benchmark --group torch
 srun uv run python $SCRIPT \
         --dataset-name "$DATASET" \
         --save \
