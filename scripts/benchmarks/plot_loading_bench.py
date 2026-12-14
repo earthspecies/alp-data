@@ -30,7 +30,8 @@ def plot_last_experiment_results_against_all(results: pd.DataFrame) -> None:
     sr = results["sample_rate"].iloc[0]
     if sr is None:
         sr = "default"
-    df = df[df["sample_rate"] == sr]
+    # "n/a" (dataset has no sample rate) is read back from the CSV as NaN
+    df = df[df["sample_rate"].fillna("n/a") == sr]
     # Results saved before video support have no frames_per_second column
     fps = results["frames_per_second"].iloc[0] if "frames_per_second" in results else "n/a"
     if "frames_per_second" in df:
@@ -147,7 +148,7 @@ def plot_datasets_results_comparison(
     datalocations = df["data_location"].unique()
     for location in datalocations:
         subset = df[df["data_location"] == location]
-        subset = subset[subset["sample_rate"].isin(["default", "n/a"])]
+        subset = subset[subset["sample_rate"].fillna("n/a").isin(["default", "n/a"])]
         if "frames_per_second" in subset:
             fps = subset["frames_per_second"].fillna("n/a")
             subset = subset[fps.isin(["default", "n/a"])]
