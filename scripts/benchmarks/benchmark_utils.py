@@ -248,6 +248,12 @@ def collate_fn(batch: list[dict]) -> torch.Tensor:
     with a `video` key are zero-padded on the frame axis to the longest clip in the
     batch.
 
+    In a DataLoader worker, the batch is moved to shared memory before it is
+    returned, as PyTorch's default collate does. Otherwise the worker's queue
+    sender thread does that copy, and a worker told to exit mid-copy (when the
+    loop stops before the end of the dataset) aborts with
+    "terminate called without an active exception".
+
     Parameters
     ----------
     batch : list[dict]
@@ -265,10 +271,14 @@ def collate_fn(batch: list[dict]) -> torch.Tensor:
         in the batch have different frame shapes.
     """  # noqa: DOC502 - the frame shape ValueError is raised by _collate_video
     if "audio" in batch[0]:
-        return _collate_audio(batch)
-    if "video" in batch[0]:
-        return _collate_video(batch)
-    raise ValueError(f"Samples have no 'audio' or 'video' key; keys: {sorted(batch[0])}")
+        collated = _collate_audio(batch)
+    elif "video" in batch[0]:
+        collated = _collate_video(batch)
+    else:
+        raise ValueError(f"Samples have no 'audio' or 'video' key; keys: {sorted(batch[0])}")
+    if torch.utils.data.get_worker_info() is not None:
+        collated.share_memory_()
+    return collated
 
 
 def build_dataloader(
