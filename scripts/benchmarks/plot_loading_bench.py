@@ -37,6 +37,12 @@ def plot_last_experiment_results_against_all(results: pd.DataFrame) -> None:
         df = df[df["frames_per_second"].fillna("n/a").astype(str) == str(fps)]
     elif fps != "n/a":
         df = df.iloc[0:0]
+    # Only results from a config with transformations have this column
+    tf = results["transformations"].iloc[0] if "transformations" in results else None
+    if "transformations" in df:
+        df = df[df["transformations"].isna() if tf is None else df["transformations"] == tf]
+    elif tf is not None:
+        df = df.iloc[0:0]
 
     # Separate the dataset by data_location
     data_locations = df["data_location"].unique()

@@ -4,6 +4,7 @@ This module provides shared functions and classes used across various benchmark 
 """
 
 import inspect
+import json
 import logging
 import os
 import time
@@ -104,6 +105,8 @@ def build_raw_dataset(config_path: Path, data_location: str, dataset_name: str) 
 
     Datasets are built without resampling by default: `sample_rate=None` and
     `frames_per_second=None` are passed to whichever of the two the dataset accepts.
+    With a config, `data_root` falls back to the dataset's own root if the config
+    leaves it out, and `transformations` is stored as a JSON string.
 
     Parameters
     ----------
@@ -146,6 +149,12 @@ def build_raw_dataset(config_path: Path, data_location: str, dataset_name: str) 
         del raw["split"]
         # sample_rate / frames_per_second might not be in the config if no resampling is desired
         raw.update(_rate_columns(type(dataset), raw))
+        # data_root may be left to the dataset's default
+        if raw.get("data_root") is None:
+            raw["data_root"] = str(dataset.data_root)
+        # Store transformations as one JSON string so the results CSV can be filtered on it
+        if "transformations" in raw:
+            raw["transformations"] = json.dumps(raw["transformations"], sort_keys=True)
     else:
         logger.info(f"Building dataset '{dataset_name}' with default parameters")
         dataset_cls = dataset_class_from_name(dataset_name)
