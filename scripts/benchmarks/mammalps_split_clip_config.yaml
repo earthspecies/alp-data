@@ -1,0 +1,18 @@
+# MammAlps cut into 2 s clips at 10 fps (20 frames each), for loading benchmarks of
+# fixed-length video clips. Use with:
+#   uv run python scripts/benchmarks/loading_time.py -c scripts/benchmarks/mammalps_split_clip_config.yaml
+bucket:
+  dataset:
+    dataset_name: mammalps
+    split: benchmark-1-val
+    frames_per_second: 10 # remove this line to read clips at their native frame rate (30 fps)
+    transformations:
+      - type: split_clip
+        clip_duration: 2.0
+
+# Values for jobs/benchmark_video_sweep.sh (scripts/benchmarks/video_sweep.py). Each
+# combination overrides `frames_per_second` and the split_clip `clip_duration` above.
+# Other scripts only read the `bucket` block and ignore this one.
+sweep:
+  frames_per_second: [5, 10, 15, 30] # MammAlps clips are 30 fps
+  clip_duration: [0.5, 1.0, 2.0, 4.0]
