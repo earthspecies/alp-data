@@ -4,7 +4,7 @@
 #SBATCH --output=/home/%u/outputs/benchmark/%A.log
 #SBATCH --mail-type=FAIL
 
-cd ~/esp-data
+cd ~/alp-data
 uv sync --group benchmark
 
 uv run python scripts/benchmarks/generate_list.py

@@ -34,8 +34,8 @@ if [ -z "$DATA_LOCATION" ]; then
     exit 1
 fi
 
-cd ~/esp-data
-uv sync --group benchmark
+cd ~/alp-data
+uv sync --group benchmark --group torch
 
 nw_values=(0 2 4 8)
 
