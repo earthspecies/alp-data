@@ -9,3 +9,10 @@ bucket:
     transformations:
       - type: split_clip
         clip_duration: 2.0
+
+# Values for jobs/benchmark_video_sweep.sh (scripts/benchmarks/video_sweep.py). Each
+# combination overrides `frames_per_second` and the split_clip `clip_duration` above.
+# Other scripts only read the `bucket` block and ignore this one.
+sweep:
+  frames_per_second: [5, 10, 15, 30] # MammAlps clips are 30 fps
+  clip_duration: [0.5, 1.0, 2.0, 4.0]
