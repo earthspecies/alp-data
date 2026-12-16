@@ -465,7 +465,7 @@ def example_video_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ty
         def __init__(self, split: str = EXAMPLE_SPLIT, backend: str = "polars") -> None:
             super().__init__(backend=backend)
             self.split = split
-            self.fps = None
+            self.frames_per_second = None
             self._data = None
             self._load()
 

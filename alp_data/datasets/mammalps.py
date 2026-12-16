@@ -2,10 +2,11 @@ from typing import Any
 
 from pydantic import Field
 
-from alp_data import Dataset, DatasetConfig, DatasetInfo, VideoDatasetMixin, register_dataset
+from alp_data import Dataset, DatasetConfig, DatasetInfo, register_dataset
 from alp_data.backends import BackendType
 from alp_data.dataset import register_config
 from alp_data.io import DATA_HOME, AnyPathT, anypath, read_video_at_frames
+from alp_data.mixins import VideoDatasetMixin
 from alp_data.transforms import validate_video_table
 
 # Paths in the split tables are relative to the bucket root
@@ -163,7 +164,7 @@ class MammAlps(VideoDatasetMixin, Dataset):
         super().__init__(output_take_and_give, backend=backend)
         self.split = split
         self.data_root = anypath(_ROOT if data_root is None else data_root)
-        self.fps = frames_per_second
+        self.frames_per_second = frames_per_second
         self._data = None
         self._load()
 

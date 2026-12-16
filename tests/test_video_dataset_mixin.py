@@ -38,7 +38,7 @@ class ExampleVideoDataset(VideoDatasetMixin, Dataset):
         self._validate_frames_per_second(frames_per_second)
         super().__init__(backend=backend)
         self.split = split
-        self.fps = frames_per_second
+        self.frames_per_second = frames_per_second
         self._data = None
         self._load()
 

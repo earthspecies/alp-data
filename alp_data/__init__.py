@@ -6,7 +6,6 @@ from .dataset import (
     Dataset,
     DatasetConfig,
     DatasetInfo,
-    VideoDatasetMixin,
     dataset_class_from_name,
     dataset_from_config,
     list_registered_datasets,
@@ -49,6 +48,7 @@ from .datasets import (
     XenoCantoAnnotatedJeantet23,
     ZebraFinchJulieElie,
 )
+from .mixins import VideoDatasetMixin
 
 __all__ = [
     "dataset_from_config",
