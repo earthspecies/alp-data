@@ -218,7 +218,7 @@ Video datasets are built so each row of the data backend corresponds to one vide
 
 You might want instead to sample from a dataset of **shorter clips or single images** drawn from the original, full videos. To do this, we provide video-specific transforms which modify a copy of the data backend so each row corresponds to a clip.
 
-Like other `alp-data` transforms, these transforms are applied at/after dataset initialization to modify that dataset instance's `self._data` so its videos are sampled differently. 
+Like other `alp-data` [transforms](transforms.md), these transforms are applied at/after dataset initialization to modify that dataset instance's `self._data` so its videos are sampled differently. 
 
 ```python
 from alp_data import DatasetConfig
@@ -241,13 +241,15 @@ item["frame_stride"], item["sampled_fps"] # (6, 5.0)
 !!! note
     To turn the video dataset into an image dataset, you can set `clip_length=1`.
 
+See the [`SplitClip` transform](transforms.md#splitclip-transform) docs for all its options.
+
 `SplitClip` reads each row's current `start_frame`, `end_frame`, and `frame_stride`, and produces rows with new start and end frames to satisfy the requested clip length or duration. Every other column copies its values from the original video's row. 
 
-`SplitClip` can be applied in sequence with other transforms. Keep in mind that transforms following `SplitClip` see the backend table *after* it has been cut into clips, so sampling transforms like `Subsample` will count clips, not full videos.
+`SplitClip` can be applied in sequence with other transforms. Keep in mind that transforms following `SplitClip` see the backend table *after* it has been cut into clips, so sampling transforms like [`Subsample`](transforms.md#subsample-transform) will count clips, not full videos.
 
 ### Custom frame sampling
 
-`SplitClip` is a wrapper around the `ExpandByFunction` transform, which maps the original dataset's rows to new rows according to a **row method**. So if you want to clip videos with a different, custom method, you can write a row method for direct use in `ExpandByFunction`. 
+`SplitClip` is a wrapper around the [`ExpandByFunction`](transforms.md#expandbyfunction-transform) transform, which maps the original dataset's rows to new rows according to a **row method**. So if you want to clip videos with a different, custom method, you can write a row method for direct use in `ExpandByFunction`. 
 
 For example, to cut each video in half:
 
@@ -274,11 +276,11 @@ cfg = DatasetConfig(
     split="benchmark-1-val",
     transformations=[{"type": "expand_by_function", "method": "split_in_half"}],
 )
-ds, meta = MammAlps.from_config(cfg)
+halves, meta = MammAlps.from_config(cfg)
 
 meta                                       # {'expand_by_function': {'n_in': 686, 'n_out': 1368, 'n_dropped': 2}}
-ds[0]["start_frame"], ds[0]["end_frame"]   # (0, 69)
-ds[1]["start_frame"], ds[1]["end_frame"]   # (69, 138)
+halves[0]["start_frame"], halves[0]["end_frame"]   # (0, 69)
+halves[1]["start_frame"], halves[1]["end_frame"]   # (69, 138)
 ```
 
 [Back to Top](#video-datasets)
@@ -299,6 +301,6 @@ batch["video"].shape  # torch.Size([4, 16, 3, 256, 256]), torch.uint8
 ```
 
 !!! warning "Whole videos can't be batched with the default collate"
-    Without a `SplitClip` transform, each sample is a whole video, and videos usually have different numbers of frames. The default collate can't stack arrays of different shapes, so `batch_size > 1` fails. Either cut the videos into clips of a fixed number of frames with `SplitClip(clip_length=...)` first, or pass your own `collate_fn` (e.g. one that pads each video to the maximum sequence length in the batch). Note that `clip_duration` can also give clips with different numbers of frames if the videos' native frame rates differ.
+    Videos usually have different numbers of frames. The default collate can't stack arrays of different shapes, so loading more than one whole video in a batch fails. Either cut the videos into clips of a fixed number of frames with [`SplitClip(clip_length=...)`](transforms.md#splitclip-transform) first, or pass your own `collate_fn` (e.g. one that pads each video to the maximum sequence length in the batch).
 
 [Back to Top](#video-datasets)
