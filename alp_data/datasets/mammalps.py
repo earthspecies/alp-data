@@ -44,7 +44,7 @@ class MammAlpsConfig(DatasetConfig):
     split: str = "benchmark-1-train"
     output_take_and_give: dict[str, str] | None = None
     data_root: str | AnyPathT | None = None
-    frames_per_second: float | None = Field(default=None, gt=0)
+    frames_per_second: float | None = Field(default=None, gt=0, strict=True)
     backend: BackendType = "polars"
     streaming: bool = False
 
