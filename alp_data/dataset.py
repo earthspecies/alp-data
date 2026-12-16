@@ -23,6 +23,9 @@ class DatasetConfig(BaseModel):
         If None, no transformations are applied.
     sample_rate : int | None
         Target sample rate for the audio data. If None, the default is 16000.
+    frames_per_second : float | None
+        Target frame rate for video data. If None, videos are read at their native
+        frame rate. Must be a number > 0.
     output_take_and_give : dict[str, str] | None
         A dictionary mapping output fields to their corresponding input fields.
         If None, no output mapping is applied. For example, if the dataset has a field
@@ -66,6 +69,7 @@ class DatasetConfig(BaseModel):
     transformations: list | None = None
 
     sample_rate: int | None = None
+    frames_per_second: float | None = Field(default=None, gt=0, strict=True)
     output_take_and_give: dict[str, str] | None = None
     split: str = "train"
     data_root: str | None = None
