@@ -29,6 +29,11 @@ from .macaques_coo_calls import MacaquesCooCalls
 from .mammalps import MammAlps
 from .nips4bplus import NIPS4BPlus
 from .nocturnal_bird_migration import NocturnalBirdMigration
+from .openwhistle import (
+    OpenWhistleClassification,
+    OpenWhistleDetection,
+    OpenWhistlePretraining,
+)
 from .pipit_id import PipitId
 from .powdermill import Powdermill
 from .sapsucker_woods import SapsuckerWoods
@@ -89,4 +94,7 @@ __all__ = [
     "NIPS4BPlus",
     "HighSierraNevada",
     "SierraNevada",
+    "OpenWhistleClassification",
+    "OpenWhistleDetection",
+    "OpenWhistlePretraining",
 ]
