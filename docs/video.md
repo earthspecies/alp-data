@@ -35,7 +35,7 @@ Otherwise, video datasets function exactly like ALP Datasets.
 
 ## Read video
 
-Whether a video is stored locally or on a remote filesystem like Google Cloud Storage, it is read the same way, through `read_video` methods that decode only the requested frames. 
+Whether a video is stored locally or on a remote filesystem like Google Cloud Storage, it is read the same way, through `read_video` methods that decode only the requested frames.
 
 Videos may be decoded on GPU for speed by setting the `device` arg. Video frames always land on the host CPU as uint8 NumPy arrays.
 
