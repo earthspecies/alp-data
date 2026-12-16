@@ -2,15 +2,15 @@
 
 `alp-data` supports loading video datasets. The feature is currently in beta.
 
-The `alp-data` video library includes utilities for:
+The `alp-data` video library includes support for:
 - Video I/O (e.g. reading a video from an existing dataset)
 - Sampling clips or frames from a longer video
-- Modification of a dataset at load time through video transforms
+- Creating and loading custom datasets
 
 All video datasets can be loaded through a PyTorch dataloader.
 
 !!! important
-    All video decoding tooling in `alp-data` depends on `torch` and `torchcodec`, which are not included in the default `alp-data` install. To include these packages (only needed if you plan to call a video function), run `uv sync --group torch` after your `alp-data` install.
+    All video decoding tooling in `alp-data` depends on `torch` and `torchcodec`, which are not included in the default `alp-data` install. To include these packages, run `uv sync --group torch` after your `alp-data` install. This is not necessary if you plan to work only with audio datasets.
 
 This page covers how to:
 
@@ -20,6 +20,18 @@ This page covers how to:
 4. [Write your own](#custom-video-datasets) custom dataset
 5. [Sample clips or single frames](#frame-sampling-using-transforms) from longer videos using transforms
 6. [Batch video samples](#using-a-pytorch-dataloader) with a PyTorch `DataLoader`
+
+### How is a video dataset defined?
+
+More technically, a video dataset is an ALP Dataset that:
+- Includes methods from `VideoDatasetMixin` that define common functionality and validate/prepare the backend for any downstream clip or frame sampling that the user might do.
+- Takes a `frames_per_second` argument at dataset instantiation to decode all videos at that frame rate.
+- Works with video-specific transforms to sample individual frames or clips from larger videos during dataset iteration.
+
+Otherwise, video datasets function exactly like ALP Datasets.
+
+!!! warning
+    Video datasets currently don't support streaming mode (fetching individual rows of the dataset as they are called) since the sampling transforms require eager access to the data backend.
 
 ## Read video
 
@@ -109,45 +121,12 @@ info = get_video_info(video_path)
 
 [Back to Top](#video-datasets)
 
-## How is a video dataset defined?
-
-A video dataset is an ALP Dataset that:
-- Includes methods from `VideoDatasetMixin` that define common functionality and validate/prepare the backend for any downstream clip or frame sampling that the user might do.
-- Takes a `frames_per_second` argument at dataset instantiation to decode all videos at that frame rate.
-- Works with video-specific transforms to sample individual frames or clips from larger videos during dataset iteration.
-
-Otherwise, video datasets function exactly like ALP Datasets.
-
-!!! warning
-    Video datasets currently don't support streaming mode (fetching individual rows of the dataset as they are called) since the sampling transforms require eager access to the data backend.
-
-### Required columns of a video table
-
-Each row of a video dataset's table describes **one range of frames to decode** from one video file. At first, each row corresponds to one video. You may cut the video into clips at dataset instantiation using [sampling transforms](#frame-sampling-using-transforms). For compatibility with the sampling transforms, a video table must have these columns:
-
-| Column | Type | Description |
-|--------|------|-------------|
-| `video_path` | `str` | Path to the video file |
-| `start_frame` | `int` | First native frame of the range, inclusive |
-| `end_frame` | `int` | Last native frame of the range, exclusive |
-| `native_fps` | `float` | Native frame rate of the video |
-| `frame_stride` | `int` | Step size between decoded frames |
-| `sampled_fps` | `float` | Frame rate of the decoded video, `native_fps / frame_stride` |
-
-A row is decoded by the dataset by doing `read_video_at_frames(data_root / video_path, start_frame=start_frame, end_frame=end_frame, stride=frame_stride)`.
-
-All frame indices are in **native** frames, whatever the `frames_per_second`. Setting `frames_per_second` only rewrites `frame_stride` and `sampled_fps`. Transforms only change `start_frame` and `end_frame`.
-
-[Back to Top](#video-datasets)
-
 ## How to load a video dataset
 
-Video dataset loading works exactly like loading any ALP Dataset. As with other ALP Datasets, you may load using direct Python, a configuration, or with a config YAML file.
-
-By default, one sample from a video dataset returns the entire video decoded at its native frame rate, along with all annotation metadata. 
+As with other ALP Datasets, you may load video datasets using direct Python, a configuration, or with a config YAML file. Instead of `sample_rate`, video datasets take the `frames_per_second` argument to decode all videos at that frame rate. By default, one sample from a video dataset returns the entire video decoded at its native frame rate, along with all annotation metadata. 
 
 ### Declaring a video dataset
-Video datasets can be declared the same way as other ALP Datasets: through direct Python, from a DatasetConfig, or from a config YAML file. Instead of `sample_rate`, they take the `frames_per_second` argument to decode all videos at that frame rate. 
+You can load a dataset with direct Python:
 
 ```python
 from alp_data.datasets import MammAlps
@@ -192,33 +171,165 @@ dataset:
     species: label
 ```
 
-### Custom video datasets
-To write your own video dataset, subclass both `VideoDatasetMixin` and `Dataset`. The mixin provides most basic methods; you only need to write `__init__`, `_load`, `_process`, and `from_config`.
-
-Your split tables must have the [required video columns](#required-columns-of-a-video-table), with pre-filled values `frame_stride = 1` and `sampled_fps = native_fps` (corresponding to each video being read at its native frame rate). 
-
-!!! tip
-    In `_load`, first pass the loaded table through `self._prepare_video_table`. It runs `validate_video_table`, then overwrites `frame_stride` and `sampled_fps` to match the user's given `frames_per_second` if necessary.
-
-See [Using Your Own Dataset](datasets-custom.md) for the general steps that apply to every ALP Dataset, such as the `DatasetInfo` fields and registration. [`MammAlps`](https://github.com/earthspecies/alp-data/blob/main/alp_data/datasets/mammalps.py) is a complete example of a video dataset.
-
 !!! remark
     Resampling to a new frame rate is done by setting an integer stride between frames to decode. Thus, the video can't be read at a higher frame rate than its native frame rate: setting `frames_per_second > native_fps` makes `frames_per_second` fall back to `native_fps`. This is in contrast to `read_video`, which directly uses torchcodec's native video decoding functionality, so it *does* support requesting fps higher than the video's native fps (and simply decodes duplicate frames to reach that higher frame rate).
 
 !!! remark
-    Resampling to a new frame rate is done by setting an integer stride between frames to decode. This works exactly if the requested frame rate evenly divides the native frame rate of the video, but otherwise the true frame rate of the decoded video will be slightly off. For example, setting `frames_per_second=7` on a natively 30 fps video results in a stride of 4 between frames, so the decoded video's frame rate is 7.5 fps. When the resulting frame rate misses the requested frame rate by more than 1%, a warning is logged but decoding proceeds normally.
+    Resampling to a new frame rate works exactly if the requested frame rate evenly divides the native frame rate of the video, but otherwise the true frame rate of the decoded video will be slightly off. For example, setting `frames_per_second=7` on a natively 30 fps video results in a stride of 4 between frames, so the decoded video's frame rate is 7.5 fps. When the resulting frame rate misses the requested frame rate by more than 1%, a warning is logged but decoding proceeds normally.
 
-The stride for each video is `max(1, round(native_fps / frames_per_second))`, and the frame rate of the final, decoded video is stored per row in `sampled_fps`.
+## Custom video datasets
+To write your own video dataset, see [Using Your Own Dataset](datasets-custom.md) for the general steps that apply to every ALP Dataset, and see [`MammAlps`](https://github.com/earthspecies/alp-data/blob/main/alp_data/datasets/mammalps.py) for a complete example of a video dataset.
+
+### 1. Required columns of a video table
+
+Each row of a video dataset's table describes **one range of frames to decode** from one video file. At first, each row corresponds to one video. You may cut the video into clips at dataset instantiation using [sampling transforms](#frame-sampling-using-transforms). For compatibility with the sampling transforms, a video table must have these columns:
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `video_path` | `str` | Path to the video file |
+| `start_frame` | `int` | First native frame of the range, inclusive |
+| `end_frame` | `int` | Last native frame of the range, exclusive |
+| `native_fps` | `float` | Native frame rate of the video |
+| `frame_stride` | `int` | Step size between decoded frames |
+| `sampled_fps` | `float` | Frame rate of the decoded video, `native_fps / frame_stride` |
+
+All frame indices are in **native** frames. Setting `frames_per_second` rewrites `frame_stride` and `sampled_fps`. Sampling transforms change `start_frame` and `end_frame`.
+
+### 2. Required methods
+
+Make sure to subclass `VideoDatasetMixin` and `Dataset`, in that order. `VideoDatasetMixin` provides most basic methods; you only need to write `__init__`, `_load`, `_process`, and `from_config` for your dataset.
+
+Beyond providing pre-written dataset methods, `VideoDatasetMixin` also provides the helper methods `_validate_frames_per_second` and `_prepare_video_table`.
+
+- In `__init__`, first do `self._validate_frames_per_second(frames_per_second)` to check that the `frames_per_second` arg is a positive number.
+- In `_load`, pass the loaded table through `self._prepare_video_table`. It validates the video table and then overwrites the `frame_stride` and `sampled_fps` columns to match the user's given `frames_per_second` if necessary. If your loaded table does not pass `self._prepare_video_table`'s checks, video decoding and applying transforms may not work correctly.
+
+### 3. Basic structure
+
+```python
+from alp_data import Dataset, DatasetInfo, VideoDatasetMixin, register_dataset
+from alp_data.io import anypath, AnyPathT
+from typing import Any, Dict, Optional
+import pandas as pd
+
+@register_dataset
+class MyVideoDataset(VideoDatasetMixin, Dataset):
+    """My custom dataset description.
+
+    Parameters
+    ----------
+    split : str
+        The split to load. One of info.split_paths keys.
+    output_take_and_give : dict[str, str], optional
+        A dictionary mapping the original column names to the new column names.
+    data_root : str | AnyPathT, optional
+        Custom data root directory.
+    frames_per_second : float, optional
+        The frame rate to read the videos at. If None, defaults to the video's native fps.
+    
+    """
+
+    # Define dataset metadata
+    info = DatasetInfo(
+        name="my_custom_dataset",
+        owner="your_name",
+        split_paths={
+            "train": "path/to/train.csv",
+            "validation": "path/to/validation.csv",
+        },
+        version="0.1.0",
+        description="Description of your dataset",
+        sources=["Source 1", "Source 2"],
+        license="Your License",
+    )
+
+    def __init__(
+        self,
+        split: str = "train",
+        output_take_and_give: Optional[dict[str, str]] = None,
+        data_root: Optional[str | AnyPathT] = None,
+        frames_per_second: float | None = None,
+    ) -> None:
+        """Initialize the dataset."""
+        # Validate the frames_per_second arg using the built-in _validate_frames_per_second
+        self._validate_frames_per_second(frames_per_second)
+        super().__init__(output_take_and_give)
+        self.split = split
+        self._data = None
+        self._load()
+        self.data_root = data_root
+        self.frames_per_second = frames_per_second
+
+    def _load(self) -> None:
+        """Load the dataset data."""
+        if self.split not in self.info.split_paths:
+            raise LookupError(
+                f"Invalid split: {self.split}. "
+                f"Expected one of {list(self.info.split_paths.keys())}"
+            )
+
+        # Implement your data loading logic here
+        location = self.info.split_paths[self.split]
+        # Example: Load CSV data
+        data = pd.read_csv(anypath(location))
+        # Validate and prepare video table using the built-in _prepare_video_table
+        self._data = self._prepare_video_table(data)
+
+    def _process(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Decode a row's clip and apply `output_take_and_give`.
+
+        Parameters
+        ----------
+        row : dict[str, Any]
+            A row of the split table, including the clip columns.
+
+        Returns
+        -------
+        dict[str, Any]
+            The row with the decoded clip under `video`, a `uint8` `np.ndarray` of
+            shape `(num_frames, num_channels, height, width)`.
+        """
+        # Decode the video at "video_path"
+        row["video"] = read_video_at_frames(
+            self.data_root / row["video_path"],
+            start_frame=int(row["start_frame"]),
+            end_frame=int(row["end_frame"]),
+            stride=int(row["frame_stride"]),
+        )
+
+        if self.output_take_and_give:
+            return {new: row[old] for old, new in self.output_take_and_give.items()}
+        return row
+
+    @classmethod
+    def from_config(cls, dataset_config: DatasetConfig) -> "MyVideoDataset":
+        """Create a Dataset instance from a configuration."""
+        cfg = dataset_config.model_dump(exclude={"dataset_name", "transformations"})
+
+        split = cfg.get("split", None)
+        if not split or split not in cls.info.split_paths:
+            raise LookupError(
+                f"Invalid split '{split}'. "
+                f"Available splits: {', '.join(cls.info.split_paths.keys())}"
+            )
+
+        return cls(
+            split=split,
+            output_take_and_give=cfg.get("output_take_and_give", None),
+            data_root=cfg.get("data_root"),
+        )
+```
 
 [Back to Top](#video-datasets)
 
 ## Frame sampling using transforms
 
-Video datasets are built so each row of the data backend corresponds to one video. Thus, sampling from the dataset is done video by video, and the decoded frames span the video, at frame rate `frames_per_second` (or the native frame rate, if the user provided no fps argument at dataset creation).
+Video datasets are built so each row of the data backend corresponds to one video. Thus, `next(iter(ds))` goes to the next video, and frames are decoded spanning the whole video at frame rate `frames_per_second` (or the native frame rate if `frames_per_second=None`).
 
-You might want instead to sample from a dataset of **shorter clips or single images** drawn from the original, full videos. To do this, we provide video-specific transforms which modify a copy of the data backend so each row corresponds to a clip.
+You might want instead to sample from a dataset of **shorter clips or single images** drawn from the original, full videos. To do this, you can use the [`SplitClip` transform](transforms.md#splitclip-transform). Like other `alp-data` [transforms](transforms.md), `SplitClip` is applied at/after dataset initialization. It modifies that dataset instance's `self._data` so its videos are cut into clips according to either a `clip_length` (number of frames each clip should be) or `clip_duration` (number of seconds each clip should span), without changing `frames_per_second`. 
 
-Like other `alp-data` [transforms](transforms.md), these transforms are applied at/after dataset initialization to modify that dataset instance's `self._data` so its videos are sampled differently. 
+!!! note
+    To turn the video dataset into an image dataset, you can set `clip_length=1`.
 
 ```python
 from alp_data import DatasetConfig
@@ -238,12 +349,8 @@ item["start_frame"], item["end_frame"]    # (0, 96): 16 frames at stride 6
 item["frame_stride"], item["sampled_fps"] # (6, 5.0)
 ```
 
-!!! note
-    To turn the video dataset into an image dataset, you can set `clip_length=1`.
-
-See the [`SplitClip` transform](transforms.md#splitclip-transform) docs for all its options.
-
-`SplitClip` reads each row's current `start_frame`, `end_frame`, and `frame_stride`, and produces rows with new start and end frames to satisfy the requested clip length or duration. Every other column copies its values from the original video's row. 
+### How `SplitClip` works
+`SplitClip` reads each row's current `start_frame`, `end_frame`, and `frame_stride`, and produces rows with new start and end frames to satisfy the requested `clip_length` or `clip_duration`. Every other column copies its values from the original video's row. 
 
 `SplitClip` can be applied in sequence with other transforms. Keep in mind that transforms following `SplitClip` see the backend table *after* it has been cut into clips, so sampling transforms like [`Subsample`](transforms.md#subsample-transform) will count clips, not full videos.
 
