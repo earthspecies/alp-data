@@ -123,7 +123,7 @@ info = get_video_info(video_path)
 
 ## How to load a video dataset
 
-As with other ALP Datasets, you may load video datasets using direct Python, a configuration, or with a config YAML file. Instead of `sample_rate`, video datasets take the `frames_per_second` argument to decode all videos at that frame rate. By default, one sample from a video dataset returns the entire video decoded at its native frame rate, along with all annotation metadata. 
+As with other ALP Datasets, you may load video datasets using direct Python, a configuration, or with a config YAML file. Instead of `sample_rate`, video datasets take the `frames_per_second` argument to decode all videos at that frame rate. By default, one sample from a video dataset returns the entire video decoded at its native frame rate, along with all annotation metadata.
 
 ### Declaring a video dataset
 You can load a dataset with direct Python:
@@ -335,7 +335,7 @@ class MyVideoDataset(VideoDatasetMixin, Dataset):
 
 Video datasets are built so each row of the data backend corresponds to one video. Thus, iterating over the dataset yields one whole video per sample, and frames are decoded spanning the whole video at frame rate `frames_per_second` (or the native frame rate if `frames_per_second=None`).
 
-You might want instead to sample from a dataset of **shorter clips or single images** drawn from the original, full videos. To do this, you can use the [`SplitClip` transform](transforms.md#splitclip-transform). Like other `alp-data` [transforms](transforms.md), `SplitClip` is applied at/after dataset initialization. It modifies that dataset instance's `self._data` so its videos are cut into clips according to either a `clip_length` (number of frames each clip should be) or `clip_duration` (number of seconds each clip should span), without changing `frames_per_second`. 
+You might want instead to sample from a dataset of **shorter clips or single images** drawn from the original, full videos. To do this, you can use the [`SplitClip` transform](transforms.md#splitclip-transform). Like other `alp-data` [transforms](transforms.md), `SplitClip` is applied at/after dataset initialization. It modifies that dataset instance's `self._data` so its videos are cut into clips according to either a `clip_length` (number of frames each clip should be) or `clip_duration` (number of seconds each clip should span), without changing `frames_per_second`.
 
 !!! note
     To turn the video dataset into an image dataset, you can set `clip_length=1`.
@@ -359,13 +359,13 @@ item["frame_stride"], item["sampled_fps"] # (6, 5.0)
 ```
 
 ### How `SplitClip` works
-`SplitClip` reads each row's current `start_frame`, `end_frame`, and `frame_stride`, and produces rows with new start and end frames to satisfy the requested `clip_length` or `clip_duration`. Every other column copies its values from the original video's row. 
+`SplitClip` reads each row's current `start_frame`, `end_frame`, and `frame_stride`, and produces rows with new start and end frames to satisfy the requested `clip_length` or `clip_duration`. Every other column copies its values from the original video's row.
 
 `SplitClip` can be applied in sequence with other transforms. Keep in mind that transforms following `SplitClip` see the backend table *after* it has been cut into clips, so sampling transforms like [`Subsample`](transforms.md#subsample-transform) will count clips, not full videos.
 
 ### Custom frame sampling
 
-`SplitClip` is a wrapper around the [`ExpandByFunction`](transforms.md#expandbyfunction-transform) transform, which maps the original dataset's rows to new rows according to a **row method**. So if you want to clip videos with a different, custom method, you can write a row method for direct use in `ExpandByFunction`. 
+`SplitClip` is a wrapper around the [`ExpandByFunction`](transforms.md#expandbyfunction-transform) transform, which maps the original dataset's rows to new rows according to a **row method**. So if you want to clip videos with a different, custom method, you can write a row method for direct use in `ExpandByFunction`.
 
 For example, to cut each video in half:
 
