@@ -184,3 +184,22 @@ The `AddTaxonomy` transform adds precomputed GBIF taxonomic information to your 
     options:
         show_root_heading: true
         show_source: true
+
+
+### SplitClip Transform
+The `SplitClip` transform cuts each video in a [video dataset](video.md) into shorter clips, so that each row of the dataset corresponds to one clip. It is used for sampling clips of a **fixed number of frames** from a video, or sampling clips of a **fixed duration** from a video.
+
+::: alp_data.transforms.SplitClip
+    handler: python
+    options:
+        show_root_heading: true
+        show_source: true
+
+### ExpandByFunction Transform
+The `ExpandByFunction` transform is a general transform which maps each row of the dataset to many, one, or zero rows, based on a user-defined function called a **row method**. It is the base for the `SplitClip` transform.
+
+::: alp_data.transforms.ExpandByFunction
+    handler: python
+    options:
+        show_root_heading: true
+        show_source: true
