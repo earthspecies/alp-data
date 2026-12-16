@@ -36,6 +36,7 @@ from .openwhistle import (
 )
 from .pipit_id import PipitId
 from .powdermill import Powdermill
+from .raincoast_drone import RaincoastDrone
 from .sapsucker_woods import SapsuckerWoods
 from .sierra_nevada import SierraNevada
 from .southwestern_amazon_basin import SouthwesternAmazonBasin
@@ -69,6 +70,7 @@ __all__ = [
     "Voxaboxen",
     "VoxaboxenEvents",
     "ESPRaincoast",
+    "RaincoastDrone",
     "Subsegmentation",
     "SuperbStarling",
     "WABAD",
