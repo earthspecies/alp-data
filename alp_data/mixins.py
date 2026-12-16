@@ -20,8 +20,7 @@ class VideoDatasetMixin:
 
     - set `split`, `frames_per_second` and `_data` (the loaded backend) before use;
     - define `info` with `split_paths`, mapping each split name to the path to its table;
-    - call `_prepare_video_table(data)` in `_load` on the loaded backend, and set `_data`
-      to the backend it returns;
+    - do `self._data = _prepare_video_table(data)` in `_load`
     - implement `_process(row)`, which turns a backend row into a sample.
 
     Attributes
