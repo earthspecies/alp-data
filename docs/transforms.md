@@ -187,7 +187,7 @@ The `AddTaxonomy` transform adds precomputed GBIF taxonomic information to your 
 
 
 ### SplitClip Transform
-The `SplitClip` transform is used for *regular* sampling: sampling clips of a **fixed number of frames** from a video, or sampling clips of a **fixed duration** from a video. The `SplitClip` transform handles both ways depending on which of `clip_length` or `clip_duration` was provided as an argument.
+The `SplitClip` transform cuts each video in a [video dataset](video.md) into shorter clips, so that each row of the dataset corresponds to one clip. It is used for sampling clips of a **fixed number of frames** from a video, or sampling clips of a **fixed duration** from a video.
 
 ::: alp_data.transforms.SplitClip
     handler: python
@@ -195,59 +195,8 @@ The `SplitClip` transform is used for *regular* sampling: sampling clips of a **
         show_root_heading: true
         show_source: true
 
-#### Overlapping clips and leftover frames
-
-By default, clips do not overlap: each clip starts where the previous one ended. To make overlapping (or spaced-out) clips, set the distance between the starts of consecutive clips:
-
-- `hop`, in decoded frames, with `clip_length`
-- `hop_duration`, in seconds, with `clip_duration`
-
-```python
-from alp_data import DatasetConfig
-from alp_data.datasets import MammAlps
-
-# 2 s clips at 10 fps (20 frames each), starting every 1 s
-cfg = DatasetConfig(
-    dataset_name="mammalps",
-    split="benchmark-1-val",
-    frames_per_second=10,
-    transformations=[{"type": "split_clip", "clip_duration": 2.0, "hop_duration": 1.0}],
-)
-ds, meta = MammAlps.from_config(cfg)
-
-ds[0]["video"].shape                       # (20, 3, 256, 256)
-ds[0]["start_frame"], ds[0]["end_frame"]   # (0, 60)
-ds[1]["start_frame"], ds[1]["end_frame"]   # (30, 90)
-```
-
-`drop_last` controls the frames left at the end of a video after the last full clip:
-
-- `drop_last=True` (default): the leftover frames are discarded.
-- `drop_last=False`: one more clip is added, ending exactly on the video's last frame. It overlaps the clip before it.
-
-!!! warning "Videos shorter than one clip are dropped"
-    A video (or row) shorter than one clip gives no clips and is removed from the dataset, whatever `drop_last` is set to. Check the transform metadata to see how many rows were dropped:
-
-    ```python
-    meta
-    # {'split_clip': {'n_in': 686, 'n_out': 546, 'n_dropped': 406}}
-    ```
-
-    Here, with `clip_length=16` at stride 6 (96 native frames), 406 of the 686 validation videos are shorter than 96 frames and are dropped. The remaining 280 videos give 546 clips.
-
-
 ### ExpandByFunction Transform
-The `ExpandByFunction` transform is a general transform which maps each row of the dataset to many, one, or zero rows, based on a user-defined function. It is the base for the `SplitClip` transform.
-
-#### Registering row methods
-A row method takes one row as a dict and returns a list of dicts, one per output row:
-
-- Each returned dict holds only the columns to change. Every other column is copied from the input row.
-- Every returned dict, across the whole dataset, must set the same keys. Otherwise a `ValueError` is raised.
-- Returning `[]` drops the row.
-- Extra arguments go in `kwargs`, e.g. `{"type": "expand_by_function", "method": "my_method", "kwargs": {"n": 3}}` calls `my_method(row, n=3)`.
-
-`@register_row_method` registers the function under its name, so configs, including YAML configs, can refer to it as a string. The function has to be registered (its module imported) before the config is created. In Python, you can also skip registration and pass the function itself: `ExpandByFunction(method=split_in_half)`, or `"method": split_in_half` in a `DatasetConfig`.
+The `ExpandByFunction` transform is a general transform which maps each row of the dataset to many, one, or zero rows, based on a user-defined function called a **row method**. It is the base for the `SplitClip` transform.
 
 ::: alp_data.transforms.ExpandByFunction
     handler: python
