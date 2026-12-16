@@ -44,7 +44,7 @@ class ExampleVideoDataset(VideoDatasetMixin, Dataset):
 
     def _load(self) -> None:
         data = self._backend_class.from_csv(self.info.split_paths[self.split])
-        self._data = self._apply_frame_rate(data)
+        self._data = self._prepare_video_table(data)
 
     @classmethod
     def from_config(cls, dataset_config: DatasetConfig) -> tuple["ExampleVideoDataset", dict]:
@@ -87,7 +87,7 @@ def _column(ds: ExampleVideoDataset, name: str) -> list[Any]:
     return [row[name] for row in ds]
 
 
-# -- _apply_frame_rate ----------------------------------------------------------
+# -- _prepare_video_table ----------------------------------------------------------
 
 
 @pytest.mark.parametrize("backend", ["pandas", "polars"])
@@ -147,6 +147,14 @@ def test_frame_rate_warns_once_for_float_noise(
     assert [r.getMessage() for r in caplog.records] == [
         "frames_per_second=7 does not divide native_fps=30; sampling at 7.5 fps (stride 4)"
     ]
+
+
+@pytest.mark.parametrize("frames_per_second", [None, 10])
+def test_invalid_table_is_rejected(train_split: Path, frames_per_second: float | None) -> None:
+    """Test if a table with a non-positive `native_fps` raises, with or without a frame rate."""
+    _write_table(train_split, VIDEO_PATHS, [30.0, 0.0])
+    with pytest.raises(ValueError, match="native_fps must be > 0"):
+        ExampleVideoDataset(frames_per_second=frames_per_second)
 
 
 # -- Inherited Dataset methods --------------------------------------------------

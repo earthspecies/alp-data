@@ -3,6 +3,7 @@ from typing import Any, Iterator
 
 from alp_data.backends import DataBackend
 from alp_data.dataset import DatasetInfo
+from alp_data.transforms import validate_video_table
 
 logger = logging.getLogger("alp_data")
 
@@ -11,15 +12,17 @@ class VideoDatasetMixin:
     """Shared behavior for video datasets that subclass from `Dataset`.
 
     Implements `columns`, `available_splits`, `__len__`, `__getitem__`, `__iter__`
-    and `__str__`, and provides helpers for frame-rate handling. Loading the
-    table (`_load`) and decoding a row (`_process`) must be defined in the video
-    dataset class itself.
+    and `__str__`, and provides helpers for validating the table and handling the
+    frame rate. Loading the backend (`_load`) and decoding a row (`_process`) must be
+    defined in the video dataset class itself.
 
     The host class must:
 
-    - set `split`, `frames_per_second` and `_data` (the loaded table) before use;
-    - define `info` with `split_paths`, mapping each split name to its table's path;
-    - implement `_process(row)`, which turns a table row into a sample.
+    - set `split`, `frames_per_second` and `_data` (the loaded backend) before use;
+    - define `info` with `split_paths`, mapping each split name to the path to its table;
+    - call `_prepare_video_table(data)` in `_load` on the loaded backend, and set `_data`
+      to the backend it returns;
+    - implement `_process(row)`, which turns a backend row into a sample.
 
     Attributes
     ----------
@@ -55,28 +58,32 @@ class VideoDatasetMixin:
         ):
             raise ValueError(f"frames_per_second must be a number > 0, got {frames_per_second!r}")
 
-    def _apply_frame_rate(self, data: DataBackend) -> DataBackend:
-        """Set each clip's `frame_stride` and `sampled_fps` to sample it at
-        `self.frames_per_second`.
+    def _prepare_video_table(self, data: DataBackend) -> DataBackend:
+        """Validate the split table, then set each clip's `frame_stride` and `sampled_fps`
+        so that the clip gets sampled at `self.frames_per_second`.
 
-        Each clip's `frame_stride` gets set to
-        `max(1, round(native_fps / self.frames_per_second))` and its `sampled_fps` the
+        The table is first checked with `validate_video_table`, so every `native_fps` is
+        non-null and > 0. Each clip's `frame_stride` then gets set to
+        `max(1, round(native_fps / self.frames_per_second))` and its `sampled_fps` to the
         resulting rate `native_fps / frame_stride`. A warning is logged for each native
-        frame rate that `self.frames_per_second` does not divide, i.e. where `sampled_fps`
-        is off from `self.frames_per_second` by more than 1%. If `self.frames_per_second`
-        is None, `data` is returned unchanged, keeping the table's defaults
-        (`frame_stride` 1, `sampled_fps` = `native_fps`).
+        frame rate where `sampled_fps` is off from `self.frames_per_second` by more than 1%.
 
         Parameters
         ----------
         data : DataBackend
-            The split table, with a `native_fps` column.
+            The split table.
 
         Returns
         -------
         DataBackend
             The table with `frame_stride` and `sampled_fps` overwritten.
-        """
+
+        Raises
+        ------
+        ValueError
+            If `data` fails `validate_video_table`.
+        """  # noqa: DOC502 - raised by `validate_video_table`, not directly
+        validate_video_table(data)
         if self.frames_per_second is None:
             return data
         native_fps = [float(f) for f in data.unwrap["native_fps"]]

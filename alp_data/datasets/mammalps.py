@@ -7,7 +7,6 @@ from alp_data.backends import BackendType
 from alp_data.dataset import register_config
 from alp_data.io import DATA_HOME, AnyPathT, anypath, read_video_at_frames
 from alp_data.mixins import VideoDatasetMixin
-from alp_data.transforms import validate_video_table
 
 # Paths in the split tables are relative to the bucket root
 _ROOT = DATA_HOME
@@ -180,14 +179,13 @@ class MammAlps(VideoDatasetMixin, Dataset):
         ------
         ValueError
             If the loaded table fails `validate_video_table`.
-        """  # noqa: DOC502 - raised by `validate_video_table`, not directly
+        """  # noqa: DOC502 - raised by `_prepare_video_table`, not directly
         location = self.info.split_paths[self.split]
         # Read empty strings as nulls but keep literal values such as "None"
         data = self._backend_class.from_csv(
             location, keep_default_na=False, na_values=[""], null_values=[]
         )
-        validate_video_table(data)
-        self._data = self._apply_frame_rate(data)
+        self._data = self._prepare_video_table(data)
 
     @classmethod
     def from_config(cls, dataset_config: MammAlpsConfig) -> tuple["MammAlps", dict[str, Any]]:
