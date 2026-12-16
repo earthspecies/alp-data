@@ -182,7 +182,7 @@ To write your own video dataset, see [Using Your Own Dataset](datasets-custom.md
 
 ### 1. Required columns of a video table
 
-Each row of a video dataset's table describes **one range of frames to decode** from one video file. At first, each row corresponds to one video. You may cut the video into clips at dataset instantiation using [sampling transforms](#frame-sampling-using-transforms). For compatibility with the sampling transforms, a video table must have these columns:
+Each row of a video dataset's table describes **one range of frames to decode** from one video file. At first, each row corresponds to one video. You may cut the video into clips at dataset instantiation using [sampling transforms](#frame-sampling-using-transforms). A video table must have these columns. They are checked when the dataset loads, and they are what the sampling transforms read and modify:
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -202,15 +202,16 @@ Make sure to subclass `VideoDatasetMixin` and `Dataset`, in that order. `VideoDa
 Beyond providing pre-written dataset methods, `VideoDatasetMixin` also provides the helper methods `_validate_frames_per_second` and `_prepare_video_table`.
 
 - In `__init__`, first do `self._validate_frames_per_second(frames_per_second)` to check that the `frames_per_second` arg is a positive number.
-- In `_load`, pass the loaded table through `self._prepare_video_table`. It validates the video table and then overwrites the `frame_stride` and `sampled_fps` columns to match the user's given `frames_per_second` if necessary. If your loaded table does not pass `self._prepare_video_table`'s checks, video decoding and applying transforms may not work correctly.
+- In `_load`, pass the loaded table through `self._prepare_video_table` to ensure it works with decoding and sampling transforms. It validates the video table and then overwrites the `frame_stride` and `sampled_fps` columns to match the user's given `frames_per_second` if necessary.
 
 ### 3. Basic structure
 
 ```python
-from alp_data import Dataset, DatasetInfo, VideoDatasetMixin, register_dataset
-from alp_data.io import anypath, AnyPathT
-from typing import Any, Dict, Optional
-import pandas as pd
+from typing import Any, Optional
+
+from alp_data import Dataset, DatasetConfig, DatasetInfo, VideoDatasetMixin, register_dataset
+from alp_data.backends import BackendType
+from alp_data.io import AnyPathT, anypath, read_video_at_frames
 
 @register_dataset
 class MyVideoDataset(VideoDatasetMixin, Dataset):
@@ -226,7 +227,8 @@ class MyVideoDataset(VideoDatasetMixin, Dataset):
         Custom data root directory.
     frames_per_second : float, optional
         The frame rate to read the videos at. If None, defaults to the video's native fps.
-    
+    backend : BackendType, optional
+        The backend to use ("pandas" or "polars"), by default "polars".
     """
 
     # Define dataset metadata
@@ -249,16 +251,17 @@ class MyVideoDataset(VideoDatasetMixin, Dataset):
         output_take_and_give: Optional[dict[str, str]] = None,
         data_root: Optional[str | AnyPathT] = None,
         frames_per_second: float | None = None,
+        backend: BackendType = "polars",
     ) -> None:
         """Initialize the dataset."""
         # Validate the frames_per_second arg using the built-in _validate_frames_per_second
         self._validate_frames_per_second(frames_per_second)
-        super().__init__(output_take_and_give)
+        super().__init__(output_take_and_give, backend=backend)
         self.split = split
+        self.frames_per_second = frames_per_second
+        self.data_root = anypath(data_root or "path/to/videos")
         self._data = None
         self._load()
-        self.data_root = data_root
-        self.frames_per_second = frames_per_second
 
     def _load(self) -> None:
         """Load the dataset data."""
@@ -270,8 +273,8 @@ class MyVideoDataset(VideoDatasetMixin, Dataset):
 
         # Implement your data loading logic here
         location = self.info.split_paths[self.split]
-        # Example: Load CSV data
-        data = pd.read_csv(anypath(location))
+        # Example: Load CSV data into the dataset's backend
+        data = self._backend_class.from_csv(location)
         # Validate and prepare video table using the built-in _prepare_video_table
         self._data = self._prepare_video_table(data)
 
@@ -302,29 +305,35 @@ class MyVideoDataset(VideoDatasetMixin, Dataset):
         return row
 
     @classmethod
-    def from_config(cls, dataset_config: DatasetConfig) -> "MyVideoDataset":
-        """Create a Dataset instance from a configuration."""
-        cfg = dataset_config.model_dump(exclude={"dataset_name", "transformations"})
+    def from_config(
+        cls, dataset_config: DatasetConfig
+    ) -> tuple["MyVideoDataset", dict[str, Any]]:
+        """Create a Dataset instance from a configuration, applying any transformations.
 
-        split = cfg.get("split", None)
-        if not split or split not in cls.info.split_paths:
-            raise LookupError(
-                f"Invalid split '{split}'. "
-                f"Available splits: {', '.join(cls.info.split_paths.keys())}"
-            )
+        Returns the dataset and the transformations' metadata (empty if there are none).
+        """
+        if dataset_config.streaming:
+            raise ValueError("MyVideoDataset does not support streaming.")
 
-        return cls(
-            split=split,
-            output_take_and_give=cfg.get("output_take_and_give", None),
-            data_root=cfg.get("data_root"),
+        ds = cls(
+            split=dataset_config.split,
+            output_take_and_give=dataset_config.output_take_and_give,
+            data_root=dataset_config.data_root,
+            frames_per_second=dataset_config.frames_per_second,
+            backend=dataset_config.backend,
         )
+
+        # Apply transformations from the config, e.g. split_clip
+        if dataset_config.transformations:
+            return ds, ds.apply_transformations(dataset_config.transformations)
+        return ds, {}
 ```
 
 [Back to Top](#video-datasets)
 
 ## Frame sampling using transforms
 
-Video datasets are built so each row of the data backend corresponds to one video. Thus, `next(iter(ds))` goes to the next video, and frames are decoded spanning the whole video at frame rate `frames_per_second` (or the native frame rate if `frames_per_second=None`).
+Video datasets are built so each row of the data backend corresponds to one video. Thus, iterating over the dataset yields one whole video per sample, and frames are decoded spanning the whole video at frame rate `frames_per_second` (or the native frame rate if `frames_per_second=None`).
 
 You might want instead to sample from a dataset of **shorter clips or single images** drawn from the original, full videos. To do this, you can use the [`SplitClip` transform](transforms.md#splitclip-transform). Like other `alp-data` [transforms](transforms.md), `SplitClip` is applied at/after dataset initialization. It modifies that dataset instance's `self._data` so its videos are cut into clips according to either a `clip_length` (number of frames each clip should be) or `clip_duration` (number of seconds each clip should span), without changing `frames_per_second`. 
 
