@@ -174,11 +174,14 @@ class VideoDatasetMixin:
             A string representation of the dataset including its name, version,
             split, size and sources.
         """
+        sources = self.info.sources
+        if isinstance(sources, str):
+            sources = [sources]
         return (
             f"{self.info.name} (v{self.info.version}), split='{self.split}'\n"
             f"  Rows: {len(self)}\n"
             f"  Description: {self.info.description}\n"
-            f"  Sources: {', '.join(self.info.sources)}\n"
+            f"  Sources: {', '.join(sources)}\n"
             f"  License: {self.info.license}\n"
             f"  Available splits: {', '.join(self.available_splits)}"
         )
