@@ -125,6 +125,8 @@ class INaturalist(Dataset):
             # absolute 32khz_path, selection_table with Begin/End/Low/High, Species, Call Type, Band Source, Confidence.
             "train_unseen_tinypl_pilot": "gs://esp-data-ingestion/inaturalist/v0.1.0/raw/train_unseen_tinypl_pilot.csv",
             "train_unseen_tinypl_cap100_v1": "gs://esp-data-ingestion/inaturalist/v0.1.0/raw/train_unseen_tinypl_cap100_v1.csv",
+            # every 70th recording of cap100_v1, for checks through the training data path
+            "train_unseen_tinypl_cap100_v1_sample": "gs://esp-data-ingestion/inaturalist/v0.1.0/raw/train_unseen_tinypl_cap100_v1_sample.csv",
             "val": "gs://esp-data-ingestion/inaturalist/v0.1.0/raw/val_20260616.csv",
             "val_unseen": "gs://esp-data-ingestion/inaturalist/v0.1.0/raw/val_unseen_20260616.csv",
             "all": "gs://esp-data-ingestion/inaturalist/v0.1.0/raw/all_20260616.csv",
