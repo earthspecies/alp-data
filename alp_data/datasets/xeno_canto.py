@@ -148,6 +148,10 @@ class XenoCanto(Dataset):
             "validation": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/val_20260622.csv",
             "all": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/all_20260622.csv",
             "train_unseen": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/train_unseen_20260622.csv",
+            # Pseudolabel v2 (tiny boxes + BirdCODE, tiny call type; scratch_nlm_dev/pseudolabel_v2): one row per recording,
+            # absolute 32khz_path, selection_table with Begin/End/Low/High, Species, Call Type, Band Source, Confidence.
+            "train_unseen_tinypl_pilot": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/train_unseen_tinypl_pilot.csv",
+            "train_unseen_tinypl_cap100_v1": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/train_unseen_tinypl_cap100_v1.csv",
             "validation_unseen": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/val_unseen_20260622.csv",
             "all_unseen": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/all_unseen_20260622.csv",
             "unseen_holdout": "gs://esp-data-ingestion/xeno-canto/v0.1.0/raw/unseen_holdout_20260622.csv",
