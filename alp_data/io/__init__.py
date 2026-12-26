@@ -20,6 +20,7 @@ from alp_data.io.read_utils import (
     read_video_at_frames,
     read_yaml,
 )
+from alp_data.io.write_utils import write_yaml
 
 __all__ = [
     "anypath",
@@ -43,6 +44,7 @@ __all__ = [
     "rm",
     "read_json",
     "read_yaml",
+    "write_yaml",
 ]
 
 
