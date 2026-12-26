@@ -20,6 +20,12 @@ from alp_data.io.paths import AnyPathT, PureGSPath, PureHTTPPath, PureHTTPSPath,
 
 logger = logging.getLogger("alp_data")
 
+# Segment reads of WAV/FLAC/OGG files seek with libsndfile over a block-cached handle,
+# so a remote read fetches only the header and the blocks covering the segment. Other
+# formats on `gs://` or `http(s)://` stream the range through ffmpeg.
+_SEEK_SUFFIXES = frozenset({".wav", ".flac", ".ogg"})
+_SEEK_BLOCK_SIZE = 2**18
+
 
 # ---- FFMPEG READ UTILS -----
 
@@ -489,13 +495,18 @@ def _read_audio_by_time(
     start_time: float = 0.0,
     end_time: float | None = None,
     input_sr: int | None = None,
+    anonymous: bool | None = None,
 ) -> tuple[np.ndarray, int]:
-    """Read an audio segment by time, downloading the file as needed.
+    """Read an audio segment by time, seeking within the file where possible.
 
-    This is the fallback path for time-based segment reads: it opens the file
-    (downloading remote files), determines the sample rate, converts the time
-    range to frame indices, and decodes via `soundfile.read` with a librosa /
-    temporary-file fallback for formats libsndfile cannot read from a buffer.
+    Opens the file through fsspec, with a block cache for WAV/FLAC/OGG (256 KiB
+    blocks, several kept so the backward seeks of FLAC/Ogg decoding are served
+    from cache), determines
+    the sample rate, converts the time range to frame indices (rounded to the
+    nearest frame), and decodes via `soundfile.read`. For WAV/FLAC/OGG, libsndfile
+    seeks to the segment, so a remote read fetches only the header and the blocks
+    covering it. Formats libsndfile cannot read from a buffer (e.g. MP3) fall back
+    to librosa or a temporary file, which downloads the whole file.
 
     Parameters
     ----------
@@ -508,12 +519,15 @@ def _read_audio_by_time(
     input_sr : int or None, optional
         Expected sample rate. If provided, used for validation (a warning is
         logged on mismatch).
+    anonymous : bool or None, optional
+        GCS credential mode for `gs://` paths, as in `filesystem_from_path`.
 
     Returns
     -------
     tuple[np.ndarray, int]
         A tuple containing:
-        - data (np.ndarray): The audio data as a NumPy array.
+        - data (np.ndarray): The audio data as a float64 NumPy array, shape
+          `(frames,)` for mono or `(frames, channels)` for multi-channel audio.
         - samplerate (int): The sample rate of the audio in Hz.
     """
     file_path = anypath(file_path)
@@ -521,8 +535,15 @@ def _read_audio_by_time(
     format = extension.lstrip(".").upper()
 
     try:
-        fs = filesystem_from_path(file_path)
-        with fs.open(str(file_path), "rb") as fp:
+        fs = filesystem_from_path(file_path, anonymous=anonymous)
+        # A block cache serves the seeks of WAV/FLAC/OGG; other formats are read
+        # whole, which the default cache does in far fewer requests.
+        open_kwargs = (
+            {"block_size": _SEEK_BLOCK_SIZE, "cache_type": "blockcache"}
+            if extension.lower() in _SEEK_SUFFIXES
+            else {}
+        )
+        with fs.open(str(file_path), "rb", **open_kwargs) as fp:
             try:
                 info = sf.info(fp)
                 file_sr = info.samplerate
@@ -543,10 +564,10 @@ def _read_audio_by_time(
                 )
 
             # Convert time to frame indices
-            start_frame = int(start_time * file_sr)
+            start_frame = int(round(start_time * file_sr))
 
             if end_time is not None:
-                end_frame = int(end_time * file_sr)
+                end_frame = int(round(end_time * file_sr))
                 frames_to_read = end_frame - start_frame
             else:
                 frames_to_read = -1  # Read to end
@@ -596,12 +617,17 @@ def read_audio(
     Reads the entire file by default, or a time range when `start_time` (and
     optionally `end_time`) is given.
 
-    When a time range is requested on a GCS (``gs://``) path or an
-    ``http://``/``https://`` URL, the segment is streamed directly via ffmpeg
-    HTTP range requests, avoiding a full-file download. If ffmpeg is unavailable
-    (binary missing, no credentials, or a decode error), the read falls back to
-    downloading the file and decoding the segment, logging a warning once per
-    distinct cause.
+    A time range on a WAV/FLAC/OGG file, local or remote (``gs://``,
+    ``r2://``/``s3://`` or ``http(s)://``), is read by seeking with libsndfile
+    over a block-cached handle: no subprocess, and only the blocks covering the
+    segment are fetched.
+
+    A time range on another format at a GCS (``gs://``) path or an
+    ``http://``/``https://`` URL is streamed via ffmpeg HTTP range requests,
+    avoiding a full-file download. If ffmpeg is unavailable (binary missing, no
+    credentials, or a decode error), the read falls back to downloading the
+    file and decoding the segment, logging a warning once per distinct cause.
+    Other formats on ``r2://``/``s3://`` are read by downloading the file.
 
     Parameters
     ----------
@@ -615,11 +641,12 @@ def read_audio(
     input_sr : int or None, optional
         Expected sample rate. If provided, used for validation.
     anonymous : bool or None, optional
-        For the ffmpeg GCS segment path only. None (default) auto-detects:
+        For GCS segment reads only. None (default) auto-detects:
         authenticate when ambient credentials are available (works for public
         and private buckets) and access anonymously otherwise. True forces
-        anonymous access; False forces authentication. Has no effect on local,
-        HTTP(S), or non-segment reads.
+        anonymous access; False forces authentication, so a read without
+        credentials fails. Has no effect on local, HTTP(S), R2/S3 or
+        non-segment reads.
 
     Returns
     -------
@@ -627,6 +654,7 @@ def read_audio(
         A tuple containing:
         - data (np.ndarray): The audio data as a NumPy array. The shape will
           be (frames,) for mono or (frames, channels) for multi-channel audio.
+          WAV/FLAC/OGG reads are float64; ffmpeg segment reads are float32.
         - samplerate (int): The sample rate of the audio in Hz.
 
     Raises
@@ -648,6 +676,10 @@ def read_audio(
         if end_time is not None and end_time <= start_time:
             raise ValueError("end_time must be greater than start_time")
 
+        if file_path.suffix.lower() in _SEEK_SUFFIXES:
+            return _read_audio_by_time(
+                file_path, start_time, end_time, input_sr=input_sr, anonymous=anonymous
+            )
         if isinstance(file_path, (PureGSPath, PureHTTPSPath, PureHTTPPath)):
             try:
                 return _read_audio_ffmpeg(
@@ -656,7 +688,9 @@ def read_audio(
             except FFmpegSegmentError as e:
                 _warn_ffmpeg_fallback_once(e.cause)
                 logger.debug("ffmpeg segment read failed (%s): %s", e.cause, e)
-        return _read_audio_by_time(file_path, start_time, end_time, input_sr)
+        return _read_audio_by_time(
+            file_path, start_time, end_time, input_sr=input_sr, anonymous=anonymous
+        )
 
     try:
         fs = filesystem_from_path(file_path)
