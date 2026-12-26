@@ -2121,7 +2121,7 @@ The same API works for local filesystem as <code>filesystem("local")</code></p>
 </span></code></pre></div>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
-<p>For GCS paths and <code>http(s)://</code> URLs, a time-range read fetches just the requested segment with <code>ffmpeg</code> instead of downloading the whole file — much faster for large recordings. Having the <code>ffmpeg</code> and <code>ffprobe</code> binaries installed is therefore recommended. Without them, <code>read_audio</code> falls back to downloading the full file and still works.</p>
+<p>A time-range read of a WAV, FLAC or OGG file seeks inside it with libsndfile, so only the requested segment is fetched, on every backend (GCS, R2/S3, <code>http(s)://</code>). For other formats (MP3, M4A, ...) on GCS paths and <code>http(s)://</code> URLs, it fetches just the segment with <code>ffmpeg</code> instead of downloading the whole file — much faster for large recordings. Having the <code>ffmpeg</code> and <code>ffprobe</code> binaries installed is therefore recommended. Without them, <code>read_audio</code> falls back to downloading the full file and still works.</p>
 <p>Install ffmpeg:</p>
 <ul>
 <li><strong>macOS</strong>: <code>brew install ffmpeg</code></li>
