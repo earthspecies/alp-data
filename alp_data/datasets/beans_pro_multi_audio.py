@@ -348,6 +348,12 @@ _SPLITS: dict[str, str] = {
     "cascade-review-fit-v1": (
         "gs://foundation-model-data/synthetic/multi-audio/cascade_review_fit_v1/train.jsonl"
     ),
+    # NLM 2 self-review of tiny-pseudolabel subseg units (structure_tinypl_v1 run): same row shape,
+    # render and prompt as cascade-review-v1, labels from the NLM 2 reviewer's keep/throw_away
+    # margin where it is confident (keep >= 5, throw_away <= 0), balanced per unit-count bin.
+    "nlm2-review-pl-v1": (
+        "gs://foundation-model-data/synthetic/multi-audio/nlm2_review_pl_v1/train.jsonl"
+    ),
     # GPT call-type acoustic descriptions over the synthetic MCQ v5 corpus, in four variants
     # (option-audio / text-only x audio / vision) keyed by the `task` column. Rows carry a
     # PER-ROW audio_max_sec of 1/2/4 s: these are ~0.4 s calls and a 17-clip episode would
@@ -490,6 +496,7 @@ _AUDIO_ROOT_OVERRIDES: dict[str, str] = {
     # cascade-review audio_paths are absolute gs:// URIs; root is nominal.
     "cascade-review-v1": "gs://foundation-model-data/synthetic/multi-audio/cascade_review_v1/",
     "cascade-review-fit-v1": "gs://foundation-model-data/synthetic/multi-audio/cascade_review_fit_v1/",
+    "nlm2-review-pl-v1": "gs://foundation-model-data/synthetic/multi-audio/nlm2_review_pl_v1/",
     "calltype-desc-v1": "gs://foundation-model-data/synthetic/multi-audio/",
     "calltype-caption-v1": "gs://foundation-model-data/synthetic/multi-audio/",
 }
