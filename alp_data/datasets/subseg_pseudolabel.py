@@ -51,6 +51,13 @@ class SubsegPseudolabel(Dataset):
             "structure": f"{_RAW}/train_structure_pseudolabel_structure.csv",
             # structure_xcstrong: same, on XC-strong GOLD 2-D boxes (real low_hz/high_hz per event)
             "structure_xcstrong": f"{_RAW}/train_structure_xcstrong_structure.csv",
+            # structure_tinypl_v1: complete 10 s windows of train_unseen_tinypl_cap100_bc_v1
+            # (XC + iNat; tiny detections, bands, call types) with tiny FREQCOND subseg units on
+            # every event, kept only when NLM 2 self-review accepted every event in the window.
+            # structure_json events: start_s/end_s/low_hz/high_hz/species/call_type + units
+            # with their own freq. _sample = every 50th row.
+            "structure_tinypl_v1": f"{_RAW}/train_structure_tinypl_v1.csv",
+            "structure_tinypl_v1_sample": f"{_RAW}/train_structure_tinypl_v1_sample.csv",
             # sedsubseg_xcstrong_freq: freq-boxed SED+subseg (event=gold freq, units=model freq)
             "sedsubseg_xcstrong_freq": f"{_RAW}/train_sedsubseg_xcstrong_freq.csv",
             # sedsubseg_*_freq_gpt: GPT-5.6-sol gate+relabelled freq SED+subseg — event=gold freq,
