@@ -63,6 +63,7 @@ from .datasets import (
     XenoCantoAnnotatedJeantet23,
     ZebraFinchJulieElie,
 )
+from .mixins import VideoDatasetMixin
 
 # Every dataset exported by `alp_data.datasets` is re-exported here, so
 # `from alp_data import <Dataset>` works. Keep the two `__all__` lists in sync
@@ -81,6 +82,7 @@ __all__ = [
     "register_config",
     "ConcatenatedDataset",
     "ChainedDataset",
+    "VideoDatasetMixin",
     "AnimalSoundArchive",
     "AnimalSpeak",
     "AnuraSetStrong",
