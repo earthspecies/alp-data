@@ -27,6 +27,12 @@ from google.auth.transport.requests import Request
 
 logger = logging.getLogger("alp_data")
 
+# Requested explicitly: user credentials carry scopes of their own, but federated
+# credentials that impersonate a service account (Workload Identity Federation)
+# are refused a token without one. What a token can do is still limited by IAM
+# and by the access boundary below.
+_SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+
 # Full-identity source credentials, resolved once per session.
 _source_credentials = None
 
@@ -74,7 +80,8 @@ def get_gcs_token(bucket: str) -> str:
     """Fetch a valid access token downscoped to read-only access on `bucket`.
 
     Relies on the caller having authenticated with GCP, e.g. via
-    `gcloud auth application-default login` or a service account.
+    `gcloud auth application-default login`, a service account or Workload
+    Identity Federation.
 
     Parameters
     ----------
@@ -94,7 +101,7 @@ def get_gcs_token(bucket: str) -> str:
     global _source_credentials
     try:
         if _source_credentials is None:
-            _source_credentials, _ = google.auth.default()
+            _source_credentials, _ = google.auth.default(scopes=_SCOPES)
         credentials = _downscoped_credentials_by_bucket.get(bucket)
         if credentials is None:
             credentials = downscoped.Credentials(
