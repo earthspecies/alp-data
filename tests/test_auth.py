@@ -1,7 +1,9 @@
 """Unitary tests of Google Cloud Storage authentication helpers."""
 
+import json
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 from google.auth import downscoped
@@ -92,6 +94,42 @@ def test_downscoped_credentials_cached_per_bucket(monkeypatch: pytest.MonkeyPatc
     assert get_gcs_token("bucket-b") == "token-for-bucket-b"
     # bucket-a's credentials were reused, not rebuilt.
     assert len(built) == 2
+
+
+def test_source_credentials_request_a_scope(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Federated credentials get a scope, without which impersonation is refused."""
+    config = tmp_path / "credentials.json"
+    config.write_text(
+        json.dumps(
+            {
+                "type": "external_account",
+                "audience": "//iam.googleapis.com/projects/1/locations/global/"
+                "workloadIdentityPools/pool/providers/provider",
+                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                "token_url": "https://sts.googleapis.com/v1/token",
+                "credential_source": {"file": str(tmp_path / "token")},
+                "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/"
+                "projects/-/serviceAccounts/job@example.iam.gserviceaccount.com:generateAccessToken",
+            }
+        )
+    )
+
+    class _FakeDownscoped:
+        def __init__(self, **kwargs: object) -> None:
+            self.token = "token"
+            self.valid = True
+
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(config))
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "unused")
+    monkeypatch.setattr(auth, "_source_credentials", None)
+    monkeypatch.setattr(auth, "_downscoped_credentials_by_bucket", {})
+    monkeypatch.setattr(auth.downscoped, "Credentials", _FakeDownscoped)
+
+    get_gcs_token("bucket")
+
+    assert auth._source_credentials.scopes == ["https://www.googleapis.com/auth/cloud-platform"]
 
 
 def test_maybe_get_gcs_token_no_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
