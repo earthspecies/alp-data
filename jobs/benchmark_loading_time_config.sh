@@ -32,13 +32,13 @@ if [ -z "$DATA_LOCATION" ]; then
     exit 1
 fi
 
-WORKDIR=~/esp-data
+WORKDIR=~/alp-data
 SCRIPT=scripts/benchmarks/loading_time.py
 
 echo "=== Starting job at $(date) ==="
 
 cd "$WORKDIR"
-uv sync --group benchmark
+uv sync --group benchmark --group torch
 srun uv run python $SCRIPT \
         --data-location "$DATA_LOCATION" \
         --config-path "$CONFIG" \

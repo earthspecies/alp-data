@@ -6,7 +6,7 @@
 #SBATCH --output="/home/gagan_earthspecies_org/logs/%x_%j.log"
 #SBATCH --job-name="beans-raw-audio"
 
-cd ~/esp-data
+cd ~/alp-data
 uv sync
 srun uv run --with torch python scripts/benchmarks/benchmark_dataset.py \
     -c scripts/benchmarks/benchmark_config.yaml \

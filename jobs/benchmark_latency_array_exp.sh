@@ -7,7 +7,7 @@
 #SBATCH --mail-type=FAIL
 #SBATCH --mail-type=END
 
-cd ~/esp-data
+cd ~/alp-data
 rm -rf scripts/benchmarks/array_*
 uv sync --group benchmark
 
